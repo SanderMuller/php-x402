@@ -14,7 +14,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ```php
   abstract protected function fetchPublicKeySpki(): string;          // binary SPKI DER
   abstract protected function rawSign(string $digestBytes): string;  // binary signature DER
-  
   ```
   The abstract handles the rest — DER decoding, canonical-s flip, `r ‖ s ‖ v` packing — so a new KMS / HSM / remote-signer integration is ~40 LOC instead of the ~250 LOC adopters previously wrote by hand against the 0.7.x `Wallet` interface. The address materialises before the sign call so a `kms:GetPublicKey` failure surfaces before a `kms:Sign` quota is consumed, and the SPKI's 65-byte point is validated against secp256k1 curve membership (catches a misconfigured KMS that returns a syntactically-valid but off-curve payload).
   
@@ -24,7 +23,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   
   ```bash
   composer require aws/aws-sdk-php
-  
   ```
   Usage:
   
@@ -39,7 +37,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   );
   
   $client = new PayingClient(inner: $psr18Client, wallet: $wallet);
-  
   ```
   The KMS key MUST be `ECC_SECG_P256K1` with usage `SIGN_VERIFY`. Other curves trip a fail-fast `InvalidArgumentException` on the first `address()` call thanks to the strict AlgorithmIdentifier check below.
   
@@ -142,8 +139,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   +        logger: $logger,
   +    ),
    );
-  
-  
   ```
   Full migration steps in [`UPGRADING.md`](https://github.com/SanderMuller/php-x402/blob/main/UPGRADING.md#from-06x-to-070).
   
@@ -174,9 +169,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
       captureContext: fn (): array => ['user_id' => currentUser()?->id, 'ip' => clientIp()],
       resourceFormatter: fn (string $url): string => $registry->formatResource($url),
   );
-  
-  
-  
   ```
   Three optional ctor closures: `onOutcome` (the listener), `captureContext` (no-arg, returns adopter-supplied context — request user id, IP, trace id — once per outcome), `resourceFormatter` (maps `challenge->resource ?? ''` to the canonical resource string surfaced on `PaymentOutcome::$resource`).
   
@@ -195,9 +187,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   // ['status' => 'settled', 'resource' => '...', 'payer' => '0x...', 'amount' => '10000', ...]
   
   Payment::query()->updateOrCreate(['transaction' => $row['transaction']], $row);
-  
-  
-  
   ```
   Constants: `STATUS_SETTLED`, `STATUS_REJECTED`, `DEFAULT_REASON_MAX_LENGTH = 255`. Reason truncation defaults to 255 chars (matches the migration column width) — without it, a long `*-error` reason exceeds the column and the audit-row write fails after the payment path already failed once. Pass `replayKey: $extracted` from the matched `ReplayKeyExtractor` for scheme-aware nonce / payer extraction; falls back to `PaymentSignature::authorization()` for the EIP-3009 path.
   
@@ -222,10 +211,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   
   // "Round to the nearest cent" pricing
   PriceParser::toAtomic('0.0000019', 6, truncate: true);  // → '1' (drops the 9)
-  
-  
-  
-  
   ```
   `PaymentRequiredBuilder` (test helper) passes `truncate: true` internally — fixture amounts like `'0.0123456789'` keep working there. Production callers reach for `PriceParser::toAtomic()` directly and get the strict defaults.
   
@@ -248,11 +233,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
       shouldEnforce: static fn ($request): bool
           => $detector->isBot($request->getHeaderLine('User-Agent')),
   );
-  
-  
-  
-  
-  
   ```
   Ships ~70 default patterns (Agents / Assistants / Scrapers / Search crawlers / Undocumented) sourced from [https://knownagents.com](https://knownagents.com). Override the list with `patterns:`, extend it with `extra:`, or pass `patterns: []` to disable detection. Match is case-insensitive substring on the User-Agent.
   
@@ -269,11 +249,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   $fake->assertVerified();                              // any verify call
   $fake->assertSettled('https://example.test/premium'); // settle for a specific resource
   $fake->assertNothingSettled();                        // no-settle paths
-  
-  
-  
-  
-  
   ```
   Records full signature + challenge payload per call (not just counts) — accessible via `verifyCalls()` / `settleCalls()` for custom assertions. The `assert*()` helpers use `PHPUnit\Framework\Assert`; php-x402 already pulls phpunit transitively via `pestphp/pest` in dev, so this is available wherever you run a Pest or PHPUnit suite.
   
@@ -344,14 +319,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
       static fn (string $key, int $ttl): bool
           => (bool) $redis->set($key, '1', ['NX', 'EX' => $ttl]),
   );
-  
-  
-  
-  
-  
-  
-  
-  
   ```
 - **`PaymentResponseCache` response-header allow-list + hard-block.** Cached snapshots no longer include `Set-Cookie`, `Authorization`, `Proxy-Authorization`, `Www-Authenticate`, or `Cookie` regardless of caller-supplied allow-list — these would otherwise let a stolen `X-PAYMENT` header replayer inherit the original buyer's session. Hard-block runs on the read path too, so any pre-0.3.0 snapshots in your persistent PSR-16 store get sanitised on first hit after upgrade. Default allow-list (`Content-Type`, `Content-Language`, `Content-Length`, `Content-Disposition`, `Cache-Control`, `ETag`, `Last-Modified`, `Location`, `X-PAYMENT-RESPONSE`, `PAYMENT-RESPONSE`) is overrideable via the new `responseHeadersAllowList` constructor arg; the hard-block list is enforced regardless.
 
