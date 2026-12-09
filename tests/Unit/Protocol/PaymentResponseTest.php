@@ -35,7 +35,7 @@ it('serialises failures with success=false', function (): void {
 });
 
 it('omits tracker from toArray when null or empty', function (): void {
-    $nullTracker = new PaymentResponse(success: true, transaction: '0xtx', network: 'eip155:8453', payer: '0xpayer', tracker: null);
+    $nullTracker = new PaymentResponse(success: true, transaction: '0xtx', network: 'eip155:8453', payer: '0xpayer');
     $emptyTracker = new PaymentResponse(success: true, transaction: '0xtx', network: 'eip155:8453', payer: '0xpayer', tracker: '');
 
     expect($nullTracker->toArray())->not->toHaveKey('tracker')

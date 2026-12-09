@@ -121,7 +121,7 @@ abstract class KmsWallet implements Wallet
         }
 
         if (! is_array($verdict) || ($verdict['result'] ?? false) !== true) {
-            $reason = is_array($verdict) && is_string($verdict['reason'] ?? null) ? $verdict['reason'] : 'unknown';
+            $reason = is_array($verdict) && is_string($verdict['reason']) ? $verdict['reason'] : 'unknown';
             throw new InvalidArgumentException(sprintf('SPKI public key fails secp256k1 validation: %s.', $reason));
         }
     }

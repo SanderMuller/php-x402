@@ -50,7 +50,6 @@ it('allows success=true with explicit null tracker', function (): void {
         transaction: '0xtx',
         network: 'eip155:8453',
         payer: '0xpayer',
-        tracker: null,
     );
 
     expect($settled->success)->toBeTrue()
