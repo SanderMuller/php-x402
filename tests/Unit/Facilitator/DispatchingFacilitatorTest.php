@@ -434,7 +434,6 @@ it('does not invoke captureContext when onOutcome is null (the wrapper short-cir
             onVerify: fn (): VerifyResult => new VerifyResult(isValid: false, invalidReason: 'x'),
             onSettle: fn (): SettleResult => new SettleResult(success: true, transaction: '0xtx', network: 'eip155:8453', payer: '0xpayer'),
         ),
-        onOutcome: null,
         captureContext: function () use (&$captureCalls): array {
             ++$captureCalls;
 

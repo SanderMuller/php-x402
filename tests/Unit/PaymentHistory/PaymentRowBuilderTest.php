@@ -80,7 +80,6 @@ it('falls back to challenge.amount when SettleResult.amount is null', function (
             transaction: '0xtxhash',
             network: 'eip155:8453',
             payer: '0xpayer',
-            amount: null,
         ),
     );
 
@@ -262,7 +261,7 @@ it('falls back to authorization() for from/nonce when replayKey is null', functi
         reason: 'rejected',
     );
 
-    $row = PaymentRowBuilder::fromOutcome($outcome, replayKey: null);
+    $row = PaymentRowBuilder::fromOutcome($outcome);
 
     expect($row['payer'])->toBe('0xfrom')
         ->and($row['nonce'])->toBe('0xnonce');

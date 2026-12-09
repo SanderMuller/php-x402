@@ -180,32 +180,32 @@ final class FakeFacilitator implements FacilitatorClient
 
     public function assertVerified(?string $resource = null): void
     {
-        Assert::assertNotEmpty($this->verifyCalls, 'Expected facilitator->verify to be called.');
+        Assert::assertNotSame([], $this->verifyCalls, 'Expected facilitator->verify to be called.');
 
         if ($resource !== null) {
             $hit = array_filter(
                 $this->verifyCalls,
                 static fn (array $call): bool => $call['challenge']->resource === $resource,
             );
-            Assert::assertNotEmpty($hit, sprintf('Expected verify for resource "%s".', $resource));
+            Assert::assertNotSame([], $hit, sprintf('Expected verify for resource "%s".', $resource));
         }
     }
 
     public function assertSettled(?string $resource = null): void
     {
-        Assert::assertNotEmpty($this->settleCalls, 'Expected facilitator->settle to be called.');
+        Assert::assertNotSame([], $this->settleCalls, 'Expected facilitator->settle to be called.');
 
         if ($resource !== null) {
             $hit = array_filter(
                 $this->settleCalls,
                 static fn (array $call): bool => $call['challenge']->resource === $resource,
             );
-            Assert::assertNotEmpty($hit, sprintf('Expected settle for resource "%s".', $resource));
+            Assert::assertNotSame([], $hit, sprintf('Expected settle for resource "%s".', $resource));
         }
     }
 
     public function assertNothingSettled(): void
     {
-        Assert::assertEmpty($this->settleCalls, 'Expected no settlement calls.');
+        Assert::assertSame([], $this->settleCalls, 'Expected no settlement calls.');
     }
 }
