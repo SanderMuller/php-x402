@@ -24,7 +24,7 @@ function awsSpkiFor(string $privateKeyHex): string
     $bitString = "\x03\x42\x00" . $pubBin;
     $body = $alg . $bitString;
 
-    return "\x30" . chr(strlen($body)) . $body;
+    return "\x30" . pack('C', strlen($body)) . $body;
 }
 
 function awsDerSignature(string $privateKeyHex, string $digestHex): string

@@ -31,7 +31,7 @@ final class Erc6492Decoder
      * 32-byte magic suffix (lowercase hex, no 0x prefix). 16 repetitions
      * of `0x6492`.
      */
-    public const MAGIC_HEX = '6492649264926492649264926492649264926492649264926492649264926492';
+    public const string MAGIC_HEX = '6492649264926492649264926492649264926492649264926492649264926492';
 
     /**
      * Detect the trailing magic suffix on a hex-encoded signature.

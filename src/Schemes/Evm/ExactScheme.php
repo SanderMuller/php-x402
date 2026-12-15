@@ -20,7 +20,7 @@ use X402\Support\JsonReader;
  */
 final readonly class ExactScheme implements ReplayKeyExtractor, SchemeContract
 {
-    public const NAME = 'exact';
+    public const string NAME = 'exact';
 
     /**
      * @param  list<string>|null  $networks  Override the default registry. Pass null to use NetworkRegistry::supportedCaip2().

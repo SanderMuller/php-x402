@@ -11,28 +11,24 @@ use X402\Support\Asn1DerDecoder;
  * 65-byte uncompressed secp256k1 point. AWS / GCP / Azure all return SPKI
  * blobs that match this layout — fixture once, test many.
  */
-/** Canonical secp256k1 AlgorithmIdentifier — id-ecPublicKey + secp256k1 OID. */
-const SECP256K1_ALG = "\x30\x10"
-    . "\x06\x07\x2a\x86\x48\xce\x3d\x02\x01"   // 1.2.840.10045.2.1 id-ecPublicKey
-    . "\x06\x05\x2b\x81\x04\x00\x0a";          // 1.3.132.0.10 secp256k1
-
 function makeSpki(string $uncompressedPoint): string
 {
     if (strlen($uncompressedPoint) !== 65 || $uncompressedPoint[0] !== "\x04") {
         throw new InvalidArgumentException('Expected 65-byte uncompressed point.');
     }
 
-    $bitString = "\x03\x42\x00" . $uncompressedPoint;
-    $body = SECP256K1_ALG . $bitString;
-
-    return "\x30" . chr(strlen($body)) . $body;
+    return makeSpkiWithBitString("\x03\x42\x00" . $uncompressedPoint);
 }
 
 function makeSpkiWithBitString(string $bitString): string
 {
-    $body = SECP256K1_ALG . $bitString;
+    // Canonical secp256k1 AlgorithmIdentifier.
+    $algorithm = "\x30\x10"
+        . "\x06\x07\x2a\x86\x48\xce\x3d\x02\x01"   // 1.2.840.10045.2.1 id-ecPublicKey
+        . "\x06\x05\x2b\x81\x04\x00\x0a";          // 1.3.132.0.10 secp256k1
+    $body = $algorithm . $bitString;
 
-    return "\x30" . chr(strlen($body)) . $body;
+    return "\x30" . pack('C', strlen($body)) . $body;
 }
 
 it('decodes a real DER signature into 32-byte hex r and s', function (): void {
@@ -40,10 +36,7 @@ it('decodes a real DER signature into 32-byte hex r and s', function (): void {
     $key = $ec->keyFromPrivate(str_repeat('11', 32), 'hex');
     $signature = $key->sign(str_repeat('aa', 32), false, ['canonical' => true]);
 
-    $derHex = $signature->toDER('hex');
-    expect($derHex)->toBeString();
-    /** @var string $derHex */
-    $der = hex2bin($derHex);
+    $der = hex2bin($signature->toDER('hex'));
     expect($der)->not->toBeFalse();
     /** @var string $der */
     $decoded = Asn1DerDecoder::decodeSignature($der);
@@ -53,7 +46,8 @@ it('decodes a real DER signature into 32-byte hex r and s', function (): void {
         ->and(strlen($decoded['r']))->toBe(64)
         ->and(strlen($decoded['s']))->toBe(64)
         ->and(ctype_xdigit($decoded['r']))->toBeTrue()
-        ->and(ctype_xdigit($decoded['s']))->toBeTrue();
+        ->and($decoded['s'])
+        ->toBeHexadecimal();
 
     /** @var BN $rBn */
     $rBn = $signature->r;

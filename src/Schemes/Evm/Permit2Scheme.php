@@ -38,7 +38,7 @@ use X402\Support\JsonReader;
  */
 final class Permit2Scheme implements ReplayKeyExtractor, SchemeContract
 {
-    public const NAME = 'exact';
+    public const string NAME = 'exact';
 
     public function name(): string
     {

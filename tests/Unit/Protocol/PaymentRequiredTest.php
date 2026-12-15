@@ -42,11 +42,7 @@ it('emits the v2 wire shape via toArrayV2 — `amount` field, no resource block'
 
     $v2 = $challenge->toArrayV2();
 
-    expect($v2)->toHaveKey('amount', '10000');
-    expect($v2)->not->toHaveKey('maxAmountRequired');
-    expect($v2)->not->toHaveKey('resource');
-    expect($v2)->not->toHaveKey('description');
-    expect($v2)->not->toHaveKey('mimeType');
+    expect($v2)->toHaveKey('amount', '10000')->not->toHaveKey('maxAmountRequired')->not->toHaveKey('resource')->not->toHaveKey('description')->not->toHaveKey('mimeType');
 });
 
 it('omits null and empty extra from toArray', function (): void {
@@ -58,6 +54,6 @@ it('omits null and empty extra from toArray', function (): void {
         payTo: '0xdef',
     );
 
-    expect($challenge->toArray())->not->toHaveKey('resource');
-    expect($challenge->toArray())->not->toHaveKey('extra');
+    expect($challenge->toArray())->not->toHaveKey('resource')
+        ->and($challenge->toArray())->not->toHaveKey('extra');
 });

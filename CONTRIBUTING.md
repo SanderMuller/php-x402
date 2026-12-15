@@ -29,7 +29,7 @@ theirs.
 composer install
 ```
 
-Requires PHP `^8.2` (the source of truth is `composer.json`).
+Requires PHP `^8.4` (the source of truth is `composer.json`).
 
 ## Quality gate
 
@@ -43,9 +43,9 @@ composer test          # vendor/bin/pest (Unit + Feature + Arch)
 The bar:
 
 - **PHPStan** max + bleeding edge + strict rules + cognitive complexity + 100% type coverage. Zero baselines.
-- **Rector** with `phpunitCodeQuality` prepared set.
+- **Rector** with `Preset::package()` from `sandermuller/rector-preset`.
 - **Pint** Laravel preset (style only).
-- **Pest 3+**, suites: `Unit`, `Feature`, `Arch`.
+- **Pest 5**, suites: `Unit`, `Feature`, `Arch`.
 
 Adding code that introduces a new error is the same as introducing a
 regression. Don't add `@phpstan-ignore` — fix the type narrowing instead.

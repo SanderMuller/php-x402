@@ -58,10 +58,10 @@ function alwaysThrowsResource(Throwable $exception): Closure
 
 function programmableInner(Closure $onVerify, Closure $onSettle): FacilitatorClient
 {
-    return new class ($onVerify, $onSettle) implements FacilitatorClient {
+    return new readonly class ($onVerify, $onSettle) implements FacilitatorClient {
         public function __construct(
-            private readonly Closure $onVerify,
-            private readonly Closure $onSettle,
+            private Closure $onVerify,
+            private Closure $onSettle,
         ) {}
 
         public function verify(PaymentSignature $signature, PaymentRequired $challenge): VerifyResult
@@ -558,8 +558,8 @@ it('propagates exceptions thrown by onOutcome (does not catch programmer error)'
 
 it('passes supported() through to the inner facilitator unchanged', function (): void {
     $supported = new SupportedKinds(kinds: []);
-    $inner = new class ($supported) implements FacilitatorClient {
-        public function __construct(private readonly SupportedKinds $supportedKinds) {}
+    $inner = new readonly class ($supported) implements FacilitatorClient {
+        public function __construct(private SupportedKinds $supportedKinds) {}
 
         public function verify(PaymentSignature $signature, PaymentRequired $challenge): VerifyResult
         {
@@ -588,8 +588,8 @@ it('passes supported() through to the inner facilitator unchanged', function ():
 
 it('passes discoverResources() through to the inner facilitator unchanged', function (): void {
     $page = new DiscoveryPage(items: [], limit: 50, offset: 0, total: 0);
-    $inner = new class ($page) implements FacilitatorClient {
-        public function __construct(private readonly DiscoveryPage $page) {}
+    $inner = new readonly class ($page) implements FacilitatorClient {
+        public function __construct(private DiscoveryPage $page) {}
 
         public function verify(PaymentSignature $signature, PaymentRequired $challenge): VerifyResult
         {

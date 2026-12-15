@@ -14,8 +14,9 @@ it('appends the ERC-6492 magic suffix', function (): void {
         innerSignature: '0x' . str_repeat('aa', 65),
     );
 
-    expect($signer->isWrapped($wrapped))->toBeTrue();
-    expect(Erc6492Decoder::isWrapped($wrapped))->toBeTrue();
+    expect($signer->isWrapped($wrapped))->toBeTrue()
+        ->and(Erc6492Decoder::isWrapped($wrapped))
+        ->toBeTrue();
 });
 
 it('round-trips through Erc6492Decoder', function (): void {
@@ -26,9 +27,11 @@ it('round-trips through Erc6492Decoder', function (): void {
     $wrapped = (new SmartWalletSigner())->wrap($factory, $calldata, $inner);
     $decoded = Erc6492Decoder::decode($wrapped);
 
-    expect(strtolower($decoded['factory']))->toBe(strtolower($factory));
-    expect($decoded['factoryCalldata'])->toBe($calldata);
-    expect($decoded['innerSignature'])->toBe($inner);
+    expect(strtolower($decoded['factory']))->toBe(strtolower($factory))
+        ->and($decoded['factoryCalldata'])
+        ->toBe($calldata)
+        ->and($decoded['innerSignature'])
+        ->toBe($inner);
 });
 
 it('rejects malformed factory address', function (): void {

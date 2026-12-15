@@ -41,7 +41,7 @@ final class Asn1DerDecoder
      * envelope — both are configuration bugs the wallet must catch up-front,
      * not surface as a signature-recovery mismatch six lines later.
      */
-    private const SECP256K1_ALGORITHM_IDENTIFIER = "\x30\x10"
+    private const string SECP256K1_ALGORITHM_IDENTIFIER = "\x30\x10"
         . "\x06\x07\x2a\x86\x48\xce\x3d\x02\x01"
         . "\x06\x05\x2b\x81\x04\x00\x0a";
 

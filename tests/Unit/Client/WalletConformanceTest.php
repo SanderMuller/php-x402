@@ -23,11 +23,9 @@ dataset('wallet implementations', [
     'FakeKmsWallet' => fn (): Wallet => new FakeKmsWallet(str_repeat('33', 32)),
 ]);
 
-/** secp256k1 curve order / 2 — the EIP-2 low-s threshold. */
-const SECP256K1_HALF_N_HEX = '7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0';
-
 it('produces an EIP-2 canonical (low-s) signature for every digest', function (Wallet $wallet): void {
-    $halfN = gmp_init(SECP256K1_HALF_N_HEX, 16);
+    // secp256k1 curve order / 2, the EIP-2 low-s threshold.
+    $halfN = gmp_init('7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0', 16);
 
     // 16 varied digests — enough to exercise both v ∈ {0, 1} recoveryParam
     // branches against the deterministic RFC 6979 nonce. Without the
@@ -73,7 +71,8 @@ it('produces a 0x-prefixed 65-byte hex signature', function (Wallet $wallet): vo
 
     expect($sig)->toStartWith('0x')
         ->and(strlen($sig))->toBe(132)
-        ->and(ctype_xdigit(substr($sig, 2)))->toBeTrue();
+        ->and(substr($sig, 2))
+        ->toBeHexadecimal();
 })->with('wallet implementations');
 
 it('produces a 0x-prefixed 20-byte hex address', function (Wallet $wallet): void {
@@ -81,5 +80,6 @@ it('produces a 0x-prefixed 20-byte hex address', function (Wallet $wallet): void
 
     expect($address)->toStartWith('0x')
         ->and(strlen($address))->toBe(42)
-        ->and(ctype_xdigit(substr($address, 2)))->toBeTrue();
+        ->and(substr($address, 2))
+        ->toBeHexadecimal();
 })->with('wallet implementations');

@@ -28,7 +28,7 @@ final class NetworkRegistry
     /**
      * @var array<string, NetworkConfig>
      */
-    private const NETWORKS = [
+    private const array NETWORKS = [
         'eip155:8453' => [
             'name' => 'Base mainnet',
             'asset' => '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
@@ -115,7 +115,7 @@ final class NetworkRegistry
      *
      * @var array<string, string>
      */
-    private const SLUG_TO_CAIP2 = [
+    private const array SLUG_TO_CAIP2 = [
         'base' => 'eip155:8453',
         'base-sepolia' => 'eip155:84532',
         'ethereum' => 'eip155:1',

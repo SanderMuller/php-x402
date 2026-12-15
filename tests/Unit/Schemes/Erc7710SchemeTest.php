@@ -54,9 +54,7 @@ it('accepts a valid delegation chain', function (): void {
         erc7710Signature([validDelegation()]),
         erc7710Challenge(),
     );
-
-    expect(true)->toBeTrue();
-});
+})->throwsNoExceptions();
 
 it('rejects when transfer method is not erc7710', function (): void {
     $challenge = new PaymentRequired(

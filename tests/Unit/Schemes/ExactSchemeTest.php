@@ -42,9 +42,7 @@ it('accepts a valid authorization', function (): void {
         ]),
         challenge(),
     );
-
-    expect(true)->toBeTrue();
-});
+})->throwsNoExceptions();
 
 it('rejects mismatched scheme', function (): void {
     $sig = new PaymentSignature(scheme: 'other', network: 'eip155:8453', payload: []);

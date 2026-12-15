@@ -42,7 +42,7 @@ final class FakeKmsWallet extends KmsWallet
         $bitString = "\x03\x42\x00" . $pubBin;
         $body = $alg . $bitString;
 
-        return "\x30" . chr(strlen($body)) . $body;
+        return "\x30" . pack('C', strlen($body)) . $body;
     }
 
     protected function rawSign(string $digestBytes): string
@@ -157,11 +157,11 @@ it('normalises high-s signatures to low-s before recovery', function (): void {
             $bin = "\x00" . $bin;
         }
 
-        return "\x02" . chr(strlen($bin)) . $bin;
+        return "\x02" . pack('C', strlen($bin)) . $bin;
     };
 
     $body = $packInteger($rHex) . $packInteger($sHighHex);
-    $der = "\x30" . chr(strlen($body)) . $body;
+    $der = "\x30" . pack('C', strlen($body)) . $body;
 
     $kms->forcedDer = $der;
 
@@ -207,7 +207,7 @@ it('rejects a SPKI whose 65-byte point is syntactically valid but not on the sec
             $bitString = "\x03\x42\x00" . $point;
             $body = $alg . $bitString;
 
-            return "\x30" . chr(strlen($body)) . $body;
+            return "\x30" . pack('C', strlen($body)) . $body;
         }
 
         protected function rawSign(string $digestBytes): string

@@ -49,9 +49,7 @@ function permit2Signature(array $authOverrides = []): PaymentSignature
 
 it('accepts a valid Permit2 payload', function (): void {
     (new Permit2Scheme())->verifyShape(permit2Signature(), permit2Challenge());
-
-    expect(true)->toBeTrue();
-});
+})->throwsNoExceptions();
 
 it('rejects when challenge does not declare permit2 transfer method', function (): void {
     $challenge = new PaymentRequired(

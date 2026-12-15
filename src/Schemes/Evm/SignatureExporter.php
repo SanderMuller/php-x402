@@ -26,10 +26,10 @@ use RuntimeException;
 final class SignatureExporter
 {
     /** secp256k1 curve order (n). */
-    private const SECP256K1_N_HEX = 'fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141';
+    private const string SECP256K1_N_HEX = 'fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141';
 
     /** Half of n — the EIP-2 low-s threshold. */
-    private const SECP256K1_HALF_N_HEX = '7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0';
+    private const string SECP256K1_HALF_N_HEX = '7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0';
 
     public static function toHex65(Signature $signature): string
     {

@@ -37,7 +37,7 @@ use X402\Support\JsonReader;
  */
 final class UptoEvmScheme implements ReplayKeyExtractor, SchemeContract
 {
-    public const NAME = 'upto';
+    public const string NAME = 'upto';
 
     /**
      * @return list<string>

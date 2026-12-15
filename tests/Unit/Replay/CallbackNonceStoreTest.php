@@ -12,8 +12,9 @@ it('delegates the claim to the supplied closure', function (): void {
         return true;
     });
 
-    expect($store->claim('eip155:8453', '0xFROM', '0xNONCE', 90))->toBeTrue();
-    expect($calls)->toBe([['x402:nonce:eip155:8453:0xfrom:0xnonce', 90]]);
+    expect($store->claim('eip155:8453', '0xFROM', '0xNONCE', 90))->toBeTrue()
+        ->and($calls)
+        ->toBe([['x402:nonce:eip155:8453:0xfrom:0xnonce', 90]]);
 });
 
 it('lower-cases the from + nonce coordinates so case variants share a slot', function (): void {
@@ -28,8 +29,9 @@ it('lower-cases the from + nonce coordinates so case variants share a slot', fun
         return true;
     });
 
-    expect($store->claim('eip155:8453', '0xABC', '0xDEF', 60))->toBeTrue();
-    expect($store->claim('eip155:8453', '0xabc', '0xdef', 60))->toBeFalse();
+    expect($store->claim('eip155:8453', '0xABC', '0xDEF', 60))->toBeTrue()
+        ->and($store->claim('eip155:8453', '0xabc', '0xdef', 60))
+        ->toBeFalse();
 });
 
 it('honours a custom prefix', function (): void {

@@ -22,24 +22,24 @@ namespace X402\Transport\A2a;
  */
 final class A2aMetadata
 {
-    public const EXTENSION_URI = 'https://github.com/google-a2a/a2a-x402/v0.1';
+    public const string EXTENSION_URI = 'https://github.com/google-a2a/a2a-x402/v0.1';
 
-    public const ACTIVATION_HEADER = 'X-A2A-Extensions';
+    public const string ACTIVATION_HEADER = 'X-A2A-Extensions';
 
     /** Carries lifecycle status string (see A2aPaymentStatus). */
-    public const KEY_STATUS = 'x402.payment.status';
+    public const string KEY_STATUS = 'x402.payment.status';
 
     /** Carries the PaymentRequired schema (server → client). */
-    public const KEY_REQUIRED = 'x402.payment.required';
+    public const string KEY_REQUIRED = 'x402.payment.required';
 
     /** Carries the PaymentPayload schema (client → server). */
-    public const KEY_PAYLOAD = 'x402.payment.payload';
+    public const string KEY_PAYLOAD = 'x402.payment.payload';
 
     /** Carries an array of SettlementResponse on completion/failure. */
-    public const KEY_RECEIPTS = 'x402.payment.receipts';
+    public const string KEY_RECEIPTS = 'x402.payment.receipts';
 
     /** Carries an error code string on failed task. */
-    public const KEY_ERROR = 'x402.payment.error';
+    public const string KEY_ERROR = 'x402.payment.error';
 
     /**
      * Read a top-level x402 key from an A2A message metadata bag.

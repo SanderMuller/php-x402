@@ -1,19 +1,42 @@
 includes:
+    - phpstan-baseline.neon
     - phar://phpstan.phar/conf/bleedingEdge.neon
     - vendor/spaze/phpstan-disallowed-calls/disallowed-dangerous-calls.neon
     - vendor/spaze/phpstan-disallowed-calls/disallowed-execution-calls.neon
     - vendor/spaze/phpstan-disallowed-calls/disallowed-insecure-calls.neon
 
+rules:
+    # Hand-picked symplify/phpstan-rules rules (its rule sets are off, see
+    # parameters.symplify). The list is hihaho/phpstan.neon's.
+    - Symplify\PHPStanRules\Rules\StringFileAbsolutePathExistsRule
+    - Symplify\PHPStanRules\Rules\Complexity\NoArrayMapWithArrayCallableRule
+    - Symplify\PHPStanRules\Rules\Complexity\ForbiddenArrayMethodCallRule
+    - Symplify\PHPStanRules\Rules\ForbiddenMultipleClassLikeInOneFileRule
+    - Symplify\PHPStanRules\Rules\NoDynamicNameRule
+    - Symplify\PHPStanRules\Rules\NoGlobalConstRule
+    - Symplify\PHPStanRules\Rules\PreventParentMethodVisibilityOverrideRule
+    - Symplify\PHPStanRules\Rules\Enum\RequireUniqueEnumConstantRule
+    - Symplify\PHPStanRules\Rules\UppercaseConstantRule
+    - Symplify\PHPStanRules\Rules\PHPUnit\PublicStaticDataProviderRule
+    - Symplify\PHPStanRules\Rules\Explicit\NoMissingVariableDimFetchRule
+
 parameters:
     tmpDir: .cache/phpstan
 
-    # Floor at the lowest supported PHP (composer.json `require.php: ^8.2`).
-    # Catches 8.3-only syntax (typed class constants, etc.) at static-analysis
-    # time so it doesn't slip past local pest into the CI matrix.
-    phpVersion:
-        min: 80200
-        max: 80499
+    # symplify/phpstan-rules turns these rule sets on by default.
+    symplify:
+        naming: false
+        complexity: false
+        configurable: false
+        static: false
+        modern: false
+        symfony: false
+        symfonyConfig: false
+        doctrine: false
+        collections: false
+        phpunit: false
 
+    # simplito/elliptic-php and bn-php ship without PHPDoc types.
     stubFiles:
         - .phpstan/stubs/elliptic-php.stub.php
 
@@ -26,30 +49,32 @@ parameters:
 
     level: max
 
+    strictRules:
+        allRules: true
+
+    editorUrl: 'phpstorm://open?file=%%file%%&line=%%line%%'
+
     type_coverage:
         return: 100
         param: 100
         property: 100
-        constant: 0
-        declare: 100
+        constant: 100
 
     type_perfect:
-        no_param_type_removal: true
-        no_isset_on_object: true
-        no_empty_on_object: true
         null_over_false: true
-        no_mixed: false
-        narrow_param: false
         narrow_return: true
+        narrow_param: true
 
     cognitive_complexity:
         class: 80
         function: 20
 
-    strictRules:
-        allRules: true
-
-    editorUrl: 'phpstorm://open?file=%%file%%&line=%%line%%'
+    # Off at every level, and phpstan-strict-rules does not set them.
+    checkTooWideReturnTypesInProtectedAndPublicMethods: true
+    checkTooWideParameterOutInProtectedAndPublicMethods: true
+    checkTooWideThrowTypesInProtectedAndPublicMethods: true
+    reportAlwaysTrueInLastCondition: true
+    reportAnyTypeWideningInVarTag: true
 
     treatPhpDocTypesAsCertain: false
 
@@ -57,37 +82,23 @@ parameters:
         -
             identifier: trait.unused
             reportUnmatched: false
-
-        # Pest internals
-        -
-            identifier: method.notFound
-            path: tests/
-            reportUnmatched: false
+        # Pest's expectation API is marked @internal but is the intended public
+        # surface for tests. Allow calling it from our tests/.
         -
             identifier: method.internalClass
-            path: tests/
+            paths:
+                - tests/*
             reportUnmatched: false
-        -
-            identifier: method.nonObject
-            path: tests/
-            reportUnmatched: false
-        -
-            identifier: staticMethod.dynamicCall
-            path: tests/
-            reportUnmatched: false
+        # PHPUnit marks AssertionFailedError @internal, and X402\Testing\FakeFacilitator
+        # reports through it.
         -
             identifier: classConstant.internalClass
-            path: tests/
-            reportUnmatched: false
-        # pest-plugin-arch's ArchExpectation interface is marked @internal but
-        # the fluent helpers (ignoring, etc.) are the user-facing API.
+            paths:
+                - tests/Unit/Testing/*
+        # NoDynamicNameRule (registered above) fires on the dynamic dispatch test
+        # helpers use. hihaho/phpstan.neon scopes the same identifier out of tests/.
         -
-            identifier: method.internalInterface
-            path: tests/Arch/
-            reportUnmatched: false
-        # Pest arch DSL chains return ArchExpectation; PHPStan can't always
-        # follow the fluent return type through ->not->toBeUsed().
-        -
-            identifier: property.nonObject
-            path: tests/Arch/
+            identifier: symplify.noDynamicName
+            paths:
+                - tests/*
             reportUnmatched: false

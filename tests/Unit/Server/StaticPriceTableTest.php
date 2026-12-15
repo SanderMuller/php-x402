@@ -17,8 +17,9 @@ it('returns the registered challenges for a resource', function (): void {
 
     $table->set('/premium', $challenge);
 
-    expect($table->challengesFor('/premium'))->toHaveCount(1);
-    expect($table->challengesFor('/premium')[0])->toBe($challenge);
+    expect($table->challengesFor('/premium'))->toHaveCount(1)
+        ->and($table->challengesFor('/premium')[0])
+        ->toBe($challenge);
 });
 
 it('returns an empty list for unknown resources', function (): void {

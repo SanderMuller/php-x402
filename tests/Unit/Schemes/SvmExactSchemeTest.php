@@ -33,9 +33,7 @@ it('accepts a plausible base64 partial-signed transaction', function (): void {
     $tx = base64_encode(random_bytes(200));
 
     (new ExactScheme())->verifyShape(svmSignature($tx), svmChallenge());
-
-    expect(true)->toBeTrue();
-});
+})->throwsNoExceptions();
 
 it('rejects empty transaction', function (): void {
     (new ExactScheme())->verifyShape(svmSignature(''), svmChallenge());

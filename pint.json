@@ -55,7 +55,6 @@
         ".cache",
         ".github",
         ".phpstan",
-        "vendor",
-        "workbench"
+        "vendor"
     ]
 }

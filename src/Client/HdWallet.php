@@ -24,15 +24,15 @@ use X402\Support\Hex;
 final readonly class HdWallet implements Wallet
 {
     /** secp256k1 curve order n. */
-    private const CURVE_ORDER_HEX = 'fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141';
+    private const string CURVE_ORDER_HEX = 'fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141';
 
     /** Highest valid path component digit; combined with hardened bit caps at uint32 max. */
-    private const MAX_COMPONENT_DIGIT = 2_147_483_647;
+    private const int MAX_COMPONENT_DIGIT = 2_147_483_647;
 
     /** BIP-32 mandates 128..512-bit seeds. */
-    private const MIN_SEED_BYTES = 16;
+    private const int MIN_SEED_BYTES = 16;
 
-    private const MAX_SEED_BYTES = 64;
+    private const int MAX_SEED_BYTES = 64;
 
     private PrivateKeyWallet $inner;
 

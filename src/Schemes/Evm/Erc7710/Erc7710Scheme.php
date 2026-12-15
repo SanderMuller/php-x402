@@ -42,7 +42,7 @@ use X402\Support\JsonReader;
  */
 final class Erc7710Scheme implements SchemeContract
 {
-    public const NAME = 'exact';
+    public const string NAME = 'exact';
 
     public function name(): string
     {

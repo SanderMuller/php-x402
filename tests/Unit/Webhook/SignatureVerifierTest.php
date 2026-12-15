@@ -18,9 +18,7 @@ it('accepts a freshly signed payload', function (): void {
     $body = '{"event":"settled"}';
 
     $verifier->verify($body, signedHeader('whsec_secret', $body));
-
-    expect(true)->toBeTrue();
-});
+})->throwsNoExceptions();
 
 it('rejects a payload signed by a different secret', function (): void {
     $verifier = new SignatureVerifier(secret: 'whsec_secret');

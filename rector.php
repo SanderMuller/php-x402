@@ -1,47 +1,19 @@
 <?php declare(strict_types=1);
 
-use Rector\Caching\ValueObject\Storage\FileCacheStorage;
-use Rector\CodeQuality\Rector\ClassMethod\InlineArrayReturnAssignRector;
-use Rector\Config\RectorConfig;
-use Rector\DeadCode\Rector\ClassMethod\RemoveUselessParamTagRector;
-use Rector\DeadCode\Rector\ClassMethod\RemoveUselessReturnTagRector;
-use Rector\Php81\Rector\FuncCall\NullToStrictStringFuncCallArgRector;
-use Rector\Privatization\Rector\ClassMethod\PrivatizeFinalClassMethodRector;
-use Rector\TypeDeclaration\Rector\ArrowFunction\AddArrowFunctionReturnTypeRector;
+use Pest\Rector\Rules\SimplifyToLiteralBooleanRector;
+use SanderMuller\RectorPreset\Preset;
 
-return RectorConfig::configure()
-    ->withCache(
-        cacheDirectory: './.cache/rector',
-        cacheClass: FileCacheStorage::class,
-        containerCacheDirectory: './.cache/rectorContainer',
-    )
-    ->withPaths([
-        __DIR__ . '/src',
-        __DIR__ . '/tests',
-    ])
-    ->withPreparedSets(
-        deadCode: true,
-        codeQuality: true,
-        codingStyle: true,
-        typeDeclarations: true,
-        typeDeclarationDocblocks: true,
-        privatization: true,
-        instanceOf: true,
-        earlyReturn: true,
-        rectorPreset: true,
-        phpunitCodeQuality: true,
-    )
-    ->withAttributesSets()
-    ->withImportNames()
-    ->withFluentCallNewLine()
-    ->withParallel(300, 15, 15)
-    ->withMemoryLimit('3G')
-    ->withPhpSets(php82: true)
+// sandermuller/rector-preset configures paths, cache, sets and skips. Add only your
+// own rules and skips. withPaths() and withCache() replace the preset's values;
+// turn a prepared set off with a preset parameter. See
+// vendor/sandermuller/rector-preset/README.md.
+//
+// carbon is off: orchestra/testbench installs nesbot/carbon, and the set would put
+// Carbon calls in src/, where only the PSR packages are required.
+return Preset::package(carbon: false)
+    ->withPhpSets(php84: true)
     ->withSkip([
-        NullToStrictStringFuncCallArgRector::class,
-        AddArrowFunctionReturnTypeRector::class,
-        InlineArrayReturnAssignRector::class,
-        PrivatizeFinalClassMethodRector::class,
-        RemoveUselessParamTagRector::class,
-        RemoveUselessReturnTagRector::class,
+        // Turns toBe('') into toBeEmpty(), which also accepts '0'. The tests pin wire
+        // values, so they name the exact one.
+        SimplifyToLiteralBooleanRector::class,
     ]);

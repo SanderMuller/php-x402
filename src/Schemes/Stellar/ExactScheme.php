@@ -29,7 +29,7 @@ use X402\Schemes\SchemeContract;
  */
 final class ExactScheme implements SchemeContract
 {
-    public const NAME = 'exact';
+    public const string NAME = 'exact';
 
     /**
      * @return list<string>

@@ -42,11 +42,11 @@ use X402\Support\JsonReader;
  */
 final class ExactScheme implements SchemeContract
 {
-    public const NAME = 'exact';
+    public const string NAME = 'exact';
 
-    public const NETWORK_MAINNET = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
+    public const string NETWORK_MAINNET = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 
-    public const NETWORK_DEVNET = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
+    public const string NETWORK_DEVNET = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
 
     /**
      * @return list<string>

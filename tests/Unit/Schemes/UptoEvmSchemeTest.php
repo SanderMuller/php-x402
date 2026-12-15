@@ -49,9 +49,7 @@ function uptoSignature(array $authOverrides = []): PaymentSignature
 
 it('accepts a valid upto payload', function (): void {
     (new UptoEvmScheme())->verifyShape(uptoSignature(), uptoChallenge());
-
-    expect(true)->toBeTrue();
-});
+})->throwsNoExceptions();
 
 it('rejects non-canonical upto spender', function (): void {
     (new UptoEvmScheme())->verifyShape(

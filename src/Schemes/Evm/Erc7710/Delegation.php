@@ -31,7 +31,7 @@ namespace X402\Schemes\Evm\Erc7710;
  */
 final readonly class Delegation
 {
-    public const ROOT_AUTHORITY = '0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
+    public const string ROOT_AUTHORITY = '0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
 
     /**
      * @param  list<Caveat>  $caveats

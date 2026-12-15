@@ -18,6 +18,6 @@ it('falls back to Unknown for unrecognised values via tryFrom', function (): voi
     expect($resolved)->toBe(WebhookStatus::Unknown);
 });
 
-it('tryFrom returns null for unrecognised values without the fallback shim', function (): void {
-    expect(WebhookStatus::tryFrom('made-up-status'))->toBeNull();
-});
+it('tryFrom returns null for unrecognised values without the fallback shim', function (string $status): void {
+    expect(WebhookStatus::tryFrom($status))->toBeNull();
+})->with(['made-up-status', '']);

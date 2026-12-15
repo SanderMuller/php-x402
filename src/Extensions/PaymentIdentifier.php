@@ -23,7 +23,7 @@ use Random\RandomException;
  */
 final class PaymentIdentifier
 {
-    public const EXTENSION_KEY = 'payment-identifier';
+    public const string EXTENSION_KEY = 'payment-identifier';
 
     /**
      * Generate a new payment identifier — `pay_` prefix + 32 hex chars

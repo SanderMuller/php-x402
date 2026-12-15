@@ -34,7 +34,7 @@ final readonly class BotDetector
     /**
      * @var list<string>
      */
-    public const DEFAULT_PATTERNS = [
+    public const array DEFAULT_PATTERNS = [
         // Agents
         'AmazonBuyForMe',
         'ChatGPT Agent',
@@ -133,13 +133,7 @@ final readonly class BotDetector
             return false;
         }
 
-        foreach ($this->patterns as $pattern) {
-            if ($pattern !== '' && stripos($userAgent, $pattern) !== false) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($this->patterns, fn (string $pattern) => $pattern !== '' && stripos($userAgent, $pattern) !== false);
     }
 
     /**
