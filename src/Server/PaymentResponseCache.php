@@ -202,12 +202,40 @@ final readonly class PaymentResponseCache implements MiddlewareInterface
         $response = $handler->handle($request->withAttribute(self::PARSED_SIGNATURE_ATTR, $signature));
 
         if ($this->shouldCache($response)) {
-            $this->cache->set($key, $this->snapshot($response), $this->ttl);
-            // Snapshotting consumed the body stream; rewind for the emitter.
-            $response->getBody()->rewind();
+            $this->remember($key, $response);
         }
 
         return $response;
+    }
+
+    /**
+     * The buyer has paid for this response, so a failure here must not keep it
+     * from them.
+     */
+    private function remember(string $key, ResponseInterface $response): void
+    {
+        $body = $response->getBody();
+
+        if (! $body->isSeekable()) {
+            $this->logger->warning('x402: paid response not cached, because its body can be read only once; the buyer cannot get it again');
+
+            return;
+        }
+
+        try {
+            $isStored = $this->cache->set($key, $this->snapshot($response), $this->ttl);
+            $exception = null;
+        } catch (Throwable $throwable) {
+            $isStored = false;
+            $exception = $throwable;
+        }
+
+        if (! $isStored) {
+            $this->logger->error('x402: could not cache a paid response; the buyer cannot get it again', ['exception' => $exception]);
+        }
+
+        // Snapshotting consumed the body stream; rewind for the emitter.
+        $body->rewind();
     }
 
     /**

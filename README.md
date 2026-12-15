@@ -204,6 +204,8 @@ $pipeline = [
 
 Same Redis-backed PSR-16 store as the nonce store. TTL should comfortably exceed the nonce TTL so retries past nonce expiry still hit the cache.
 
+A paid response that cannot be cached still reaches the buyer, and the `logger` option gets a message. That happens when the store fails, or when the body can be read only once.
+
 ## Replay protection
 
 > [!IMPORTANT]

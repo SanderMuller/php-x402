@@ -4,6 +4,7 @@ namespace X402\Tests\Fixtures;
 
 use DateInterval;
 use Psr\SimpleCache\CacheInterface;
+use Throwable;
 
 final class ArrayCache implements CacheInterface
 {
@@ -11,6 +12,8 @@ final class ArrayCache implements CacheInterface
     public array $store = [];
 
     public bool $acceptsWrites = true;
+
+    public ?Throwable $writeFailure = null;
 
     /** @var list<int> */
     public array $ttls = [];
@@ -23,6 +26,10 @@ final class ArrayCache implements CacheInterface
     public function set(string $key, mixed $value, int|DateInterval|null $ttl = null): bool
     {
         $this->ttls[] = is_int($ttl) ? $ttl : 0;
+
+        if ($this->writeFailure instanceof Throwable) {
+            throw $this->writeFailure;
+        }
 
         if ($this->acceptsWrites) {
             $this->store[$key] = $value;

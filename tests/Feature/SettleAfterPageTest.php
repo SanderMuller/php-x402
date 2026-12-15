@@ -2,13 +2,17 @@
 
 declare(strict_types=1);
 
+use GuzzleHttp\Psr7\NoSeekStream;
+use GuzzleHttp\Psr7\Utils;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Message\StreamInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Psr\Log\AbstractLogger;
 use X402\Facilitator\CoinbaseFacilitator;
 use X402\Facilitator\VerifyResult;
 use X402\Protocol\PaymentRequired;
@@ -17,6 +21,7 @@ use X402\Replay\InMemoryPendingPaymentStore;
 use X402\Schemes\Evm\ExactScheme;
 use X402\Server\PaymentEnforcer;
 use X402\Server\PaymentResponseCache;
+use X402\Server\PaymentResponseCacheOptions;
 use X402\Server\StaticPriceTable;
 use X402\Tests\Fixtures\ArrayCache;
 use X402\Tests\Fixtures\FacilitatorAnswer;
@@ -57,6 +62,16 @@ final class PaidPage implements ClientInterface, RequestHandlerInterface
         return new Response(200, [], $endpoint === 'verify'
             ? FacilitatorAnswer::VERIFIED
             : array_shift($this->settle) ?? throw new RuntimeException('Unexpected settlement'));
+    }
+}
+
+final readonly class EnforcedPage implements RequestHandlerInterface
+{
+    public function __construct(private PaymentEnforcer $enforcer, private PaidPage $page) {}
+
+    public function handle(ServerRequestInterface $request): ResponseInterface
+    {
+        return $this->enforcer->process($request, $this->page);
     }
 }
 
@@ -243,17 +258,61 @@ it('does not let PaymentResponseCache keep a page that shouldSettle refused', fu
     );
     $enforcer = paidPageEnforcer($page, shouldSettle: static fn (ResponseInterface $response): bool => (string) $response->getBody() === 'paid content');
     $cache = new PaymentResponseCache(new ArrayCache(), $factory, $factory, ['exact' => new ExactScheme()]);
-    $inner = new readonly class ($enforcer, $page) implements RequestHandlerInterface {
-        public function __construct(private PaymentEnforcer $enforcer, private PaidPage $page) {}
-
-        public function handle(ServerRequestInterface $request): ResponseInterface
-        {
-            return $this->enforcer->process($request, $this->page);
-        }
-    };
+    $inner = new EnforcedPage($enforcer, $page);
     $request = SignedRequest::get();
 
     $bodies = array_map(fn (): string => (string) $cache->process($request, $inner)->getBody(), range(1, 4));
 
     expect(array_slice($bodies, 1))->toBe(['try again', 'paid content', 'paid content']);
 });
+
+it('gives a charged buyer the page when PaymentResponseCache cannot keep it', function (ArrayCache $cache, string|StreamInterface $body, string $message): void {
+    $factory = new Psr17Factory();
+    $page = new PaidPage([new Response(200, [], $body)]);
+    $logger = new class extends AbstractLogger {
+        /** @var list<string> */
+        public array $messages = [];
+
+        public function log($level, Stringable|string $message, array $context = []): void
+        {
+            $this->messages[] = (is_string($level) ? $level : '') . ': ' . $message;
+        }
+    };
+    $middleware = new PaymentResponseCache($cache, $factory, $factory, ['exact' => new ExactScheme()], new PaymentResponseCacheOptions(logger: $logger));
+
+    $response = $middleware->process(SignedRequest::get(), new EnforcedPage(paidPageEnforcer($page), $page));
+
+    expect($page->log)->toBe(['verify', 'page', 'settle'])
+        ->and($response->getStatusCode())->toBe(200)
+        ->and($response->hasHeader('PAYMENT-RESPONSE'))->toBeTrue()
+        // An emitter reads from the current position.
+        ->and($response->getBody()->getContents())->toBe('paid content')
+        ->and($logger->messages)->toHaveCount(1)
+        ->and($logger->messages[0])->toContain($message);
+})->with([
+    'the write throws' => [
+        function (): ArrayCache {
+            $cache = new ArrayCache();
+            $cache->writeFailure = new RuntimeException('Connection refused');
+
+            return $cache;
+        },
+        'paid content',
+        'error: x402: could not cache a paid response',
+    ],
+    'the write is refused' => [
+        function (): ArrayCache {
+            $cache = new ArrayCache();
+            $cache->acceptsWrites = false;
+
+            return $cache;
+        },
+        'paid content',
+        'error: x402: could not cache a paid response',
+    ],
+    'the body can be read only once' => [
+        fn (): ArrayCache => new ArrayCache(),
+        fn (): NoSeekStream => new NoSeekStream(Utils::streamFor('paid content')),
+        'warning: x402: paid response not cached',
+    ],
+]);
