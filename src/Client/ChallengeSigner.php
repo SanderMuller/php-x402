@@ -30,6 +30,12 @@ use X402\Support\JsonReader;
 final readonly class ChallengeSigner
 {
     /**
+     * The server can charge a signed payment until it expires, also after the
+     * client gave up on it.
+     */
+    private const int MAX_TIMEOUT_SECONDS = 86400;
+
+    /**
      * @param  Version  $version  Used when the 402 has no `PAYMENT-REQUIRED`
      *                            header. Only v1 servers leave it out, which
      *                            is why this stays V1 while the server classes
@@ -124,8 +130,8 @@ final readonly class ChallengeSigner
         /** @var array<string, mixed> $offer */
         $timeout = JsonReader::int($offer, 'maxTimeoutSeconds', default: 60);
 
-        if ($timeout <= 0 || $timeout > PHP_INT_MAX - time()) {
-            throw new X402Exception(sprintf('402 challenge: maxTimeoutSeconds %d is out of range.', $timeout));
+        if ($timeout <= 0 || $timeout > self::MAX_TIMEOUT_SECONDS) {
+            throw new X402Exception(sprintf('402 challenge: maxTimeoutSeconds %d is not between 1 and %d.', $timeout, self::MAX_TIMEOUT_SECONDS));
         }
 
         return new PaymentRequired(

@@ -101,7 +101,7 @@ $client = new PayingClient(
 );
 ```
 
-`SpendingLimits::none()` pays whatever the server asks. The limits are per payment: they do not cap the total.
+`SpendingLimits::none()` pays any amount in any token. The limits are per payment: they do not cap the total. The client never signs a payment that stays valid for more than one day, so it refuses an offer with a `maxTimeoutSeconds` above 86400.
 
 `PrivateKeyWallet` is fine for tests and CLI tools. **For production, use `X402\Client\AwsKmsWallet`** (or subclass `X402\Client\KmsWallet` for GCP / Azure / Vault / HSM) so private keys never sit in process memory. The abstract owns DER decoding, EIP-2 low-s normalisation, on-curve validation, and recovery-id derivation; subclasses provide two thin methods. See [`docs/kms.md`](https://github.com/SanderMuller/php-x402/blob/main/docs/kms.md) for wiring + the GCP / Vault sketches.
 
@@ -136,7 +136,7 @@ $client = new PayingClient(
 `PaymentEnforcer` verifies the payment, runs your handler, and settles the payment after that. The buyer gets the content when the settlement succeeded. If your handler throws, or answers with a status of 400 or higher, the buyer gets that answer and is not charged.
 
 - **Do work that cannot be undone after the settlement**, such as sending an order. A settlement can still fail after your handler ran, and the buyer then gets a 402 instead of the content. Use `SettleSucceeded` in [`DispatchingFacilitator`](#event-hooks-and-payment-history) for that work.
-- **Make the payment outlive your handler.** Set `maxTimeoutSeconds` of the offer longer than the handler takes. An expired payment cannot be settled.
+- **Make the payment outlive your handler.** Set `maxTimeoutSeconds` of the offer longer than the handler takes. An expired payment cannot be settled. Stay at one day or below, because `PayingClient` refuses a longer offer.
 - **A redirect is charged**, because it can point to the content. Pass `shouldSettle` to decide yourself:
 
 ```php

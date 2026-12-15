@@ -14,6 +14,7 @@ use X402\Protocol\PaymentRequired;
 use X402\Protocol\PaymentSignature;
 use X402\Protocol\Version;
 use X402\Replay\InMemoryNonceStore;
+use X402\Replay\Psr16NonceStore;
 use X402\Schemes\Evm\ExactScheme;
 use X402\Schemes\SchemeContract;
 use X402\Server\EnforcementPolicy;
@@ -23,7 +24,9 @@ use X402\Server\RegexPriceTable;
 use X402\Server\ResourceResolver;
 use X402\Server\StaticPriceTable;
 use X402\Testing\FakeFacilitator;
+use X402\Tests\Fixtures\ArrayCache;
 use X402\Tests\Fixtures\PendingFacilitator;
+use X402\Tests\Fixtures\SignedRequest;
 
 final class OkHandler implements RequestHandlerInterface
 {
@@ -822,3 +825,59 @@ it('checks the payment against the offer the buyer accepted', function (array $a
     'invented price' => [['amount' => '1'], '0x036CbD53842c5426634e7929541eC2318f3dCF7e'],
     'other receiver' => [['payTo' => '0x00000000000000000000000000000000000000aa'], '0x036CbD53842c5426634e7929541eC2318f3dCF7e'],
 ]);
+
+function lifetimeEnforcer(FakeFacilitator $facilitator, ArrayCache $nonces, int $maxTimeoutSeconds = 60): PaymentEnforcer
+{
+    $factory = new Psr17Factory();
+
+    return new PaymentEnforcer(
+        priceTable: new StaticPriceTable(['/premium' => [new PaymentRequired(
+            scheme: 'exact',
+            network: 'eip155:84532',
+            amount: '10000',
+            asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+            payTo: '0x000000000000000000000000000000000000beef',
+            maxTimeoutSeconds: $maxTimeoutSeconds,
+        )]]),
+        facilitator: $facilitator,
+        nonceStore: new Psr16NonceStore($nonces),
+        schemes: ['exact' => new ExactScheme()],
+        responseFactory: $factory,
+        streamFactory: $factory,
+    );
+}
+
+it('refuses a payment that stays valid longer than a nonce store can remember it', function (int $validBefore): void {
+    $facilitator = new FakeFacilitator();
+    $nonces = new ArrayCache();
+
+    $response = lifetimeEnforcer($facilitator, $nonces)->process(SignedRequest::get(validBefore: $validBefore), new OkHandler());
+
+    expect($response->getStatusCode())->toBe(400)
+        ->and((string) base64_decode($response->getHeaderLine('PAYMENT-REQUIRED'), true))->toContain('valid for too long')
+        ->and($nonces->store)->toBe([])
+        ->and($facilitator->verifyCalls())->toBe([]);
+})->with([
+    'just over 30 days' => [fn (): int => time() + 30 * 86400 + 5],
+    'the year 2286' => [9999999999],
+    'the largest integer' => [PHP_INT_MAX],
+]);
+
+it('asks no nonce store to remember a payment for more than 30 days', function (): void {
+    $nonces = new ArrayCache();
+
+    // The store gets 30 seconds on top of the lifetime of the payment.
+    $response = lifetimeEnforcer(new FakeFacilitator(), $nonces)->process(SignedRequest::get(validBefore: time() + 30 * 86400 - 30), new OkHandler());
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and($nonces->ttls)->toHaveCount(1)
+        ->and($nonces->ttls[0])->toBeLessThanOrEqual(30 * 86400)
+        ->and($nonces->ttls[0])->toBeGreaterThan(30 * 86400 - 10);
+});
+
+it('accepts the long payment that its own offer asks for, but no longer one', function (): void {
+    $enforcer = lifetimeEnforcer(new FakeFacilitator(), new ArrayCache(), maxTimeoutSeconds: 60 * 86400);
+
+    expect($enforcer->process(SignedRequest::get(validBefore: time() + 60 * 86400, nonce: '0x1'), new OkHandler())->getStatusCode())->toBe(200)
+        ->and($enforcer->process(SignedRequest::get(validBefore: time() + 61 * 86400, nonce: '0x2'), new OkHandler())->getStatusCode())->toBe(400);
+});

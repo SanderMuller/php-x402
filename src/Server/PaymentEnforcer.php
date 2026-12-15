@@ -87,6 +87,13 @@ use X402\Support\JsonReader;
  */
 final readonly class PaymentEnforcer implements MiddlewareInterface
 {
+    /**
+     * The client chooses how long its payment stays valid. Caches do not keep
+     * every lifetime: memcached reads more than 30 days as a date in 1970, and
+     * a huge number overflows. The nonce would be forgotten at once.
+     */
+    private const int MAX_NONCE_TTL_SECONDS = 30 * 86400;
+
     private LoggerInterface $logger;
 
     /**
@@ -205,7 +212,7 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
             }
 
             if (! $payment->isResend) {
-                $this->guardReplay($scheme, $signature);
+                $this->guardReplay($scheme, $signature, $challenge);
             }
         } catch (InvalidPaymentException $invalidPaymentException) {
             $this->logger->warning('x402: invalid payment payload', ['reason' => $invalidPaymentException->getMessage()]);
@@ -691,7 +698,7 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
         return $this->schemes[$name];
     }
 
-    private function guardReplay(SchemeContract $scheme, PaymentSignature $signature): void
+    private function guardReplay(SchemeContract $scheme, PaymentSignature $signature, PaymentRequired $offer): void
     {
         // Schemes opt into in-process replay claiming by implementing
         // `ReplayKeyExtractor`. Each scheme reads only payload fields it
@@ -716,6 +723,15 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
         }
 
         $ttl = max(60, $key['expiresAt'] - time() + 30);
+
+        // A host that offers a longer timeout gets it. The hour is for buyers
+        // whose clock is ahead.
+        if ($ttl > max(self::MAX_NONCE_TTL_SECONDS, $offer->maxTimeoutSeconds + 3600)) {
+            throw InvalidPaymentException::with(
+                ErrorReason::InvalidPayload,
+                'The payment stays valid for too long. Sign it for the maxTimeoutSeconds of the offer.',
+            );
+        }
 
         if (! $this->nonceStore->claim($signature->network, $key['from'], $key['nonce'], $ttl)) {
             throw InvalidPaymentException::with(

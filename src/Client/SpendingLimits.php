@@ -70,7 +70,7 @@ final readonly class SpendingLimits
     }
 
     /**
-     * Pay whatever the server asks. Only for servers you trust.
+     * Pay any amount in any token. Only for servers you trust.
      */
     public static function none(): self
     {

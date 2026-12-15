@@ -96,6 +96,7 @@ it('signs the first offer it can sign within the limits', function (): void {
         signerOffer(['maxTimeoutSeconds' => -100]),
         signerOffer(['maxTimeoutSeconds' => 0]),
         signerOffer(['maxTimeoutSeconds' => PHP_INT_MAX]),
+        signerOffer(['maxTimeoutSeconds' => 86401]),
         signerOffer(['amount' => '1000001']),
         signerOffer(['amount' => '20000']),
         signerOffer(['amount' => '1']),
@@ -169,4 +170,12 @@ it('skips an offer with a number that JSON cannot carry back', function (): void
     $response = new Response(402, ['PAYMENT-REQUIRED' => base64_encode('{"x402Version":2,"accepts":' . $offers . '}')]);
 
     expect(challengeSigner()->answer(new Request('GET', 'https://a.test/p'), $response)->challenge->amount)->toBe('10000');
+});
+
+it('signs a payment that stays valid for one day at most, also without spending limits', function (): void {
+    $signer = challengeSigner(SpendingLimits::none());
+    $answer = static fn (int $seconds): SignedRetry => $signer->answer(new Request('GET', 'https://a.test/p'), signerChallenge([signerOffer(['maxTimeoutSeconds' => $seconds])]));
+
+    expect($answer(86400)->challenge->maxTimeoutSeconds)->toBe(86400)
+        ->and(static fn (): SignedRetry => $answer(86401))->toThrow(NoPayableOfferException::class, 'maxTimeoutSeconds 86401');
 });

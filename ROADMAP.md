@@ -43,7 +43,9 @@ gaps in commit messages.
 | 0.6.0   | `X402\Facilitator\DispatchingFacilitator` (outcome closures), `PaymentOutcome` / `PaymentOutcomeKind`, `PaymentRowBuilder::fromOutcome()` |
 | 0.7.0   | Async settlement (`SettleResult::pending`, 202 path, `SettlePending` outcome), `X402\Webhook\*` primitives, `X402\Client\HdWallet` (BIP-32), `PaymentResponseCacheOptions` DTO |
 | 0.8.0   | `X402\Client\KmsWallet` (abstract) + `AwsKmsWallet`, `X402\Support\Asn1DerDecoder` (strict canonical), `X402\Schemes\Evm\EcdsaRecovery`, EIP-2 low-s enforcement in `SignatureExporter`, Wallet conformance test suite |
+| 0.8.1   | Price lookup by the decoded path (security fix, backport of 0.9.0) |
 | 0.9.0   | Settle after the page succeeds, protocol v2 by default, `X402\Client\SpendingLimits` and `ChallengeSigner`, `pendingPayments` store (finish a payment by sending it again), PHP 8.4 minimum |
+| 0.9.1   | A failed response-cache write no longer costs the buyer the page, limits on how long a payment stays valid |
 
 ---
 
