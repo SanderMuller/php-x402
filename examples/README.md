@@ -1,7 +1,7 @@
 # Examples
 
 Two-process demo of the full x402 handshake. No real network calls,
-no real funds — uses `X402\Testing\StubFacilitator` so the server
+no real funds — uses `X402\Testing\FakeFacilitator` so the server
 "settles" payments locally.
 
 ## Run
@@ -27,24 +27,23 @@ Body:     {"secret":"the answer is 42"}
 1. Client GETs `/premium` with no payment header.
 2. Server's `PaymentEnforcer` looks up the resource in `StaticPriceTable`,
    finds a 0.01 USDC challenge, returns `402 Payment Required` with
-   the `PAYMENT-REQUIRED` body.
+   the challenge in the `PAYMENT-REQUIRED` header.
 3. `PayingClient` decodes the 402, signs an EIP-3009 authorization
    with the demo wallet, retries with `PAYMENT-SIGNATURE` set.
-4. Server verifies the signature shape, claims the nonce in the
-   in-memory store, calls the (stub) facilitator, attaches a
-   `PAYMENT-RESPONSE` receipt, hands off to the inner handler.
-5. Inner handler returns the protected body. Client prints it.
+4. Server checks the shape of the payment, claims the nonce in the
+   in-memory store, and verifies the payment with the (fake) facilitator.
+5. Inner handler returns the protected body. The server then settles the
+   payment and adds a `PAYMENT-RESPONSE` receipt. Client prints both.
 
 ## What it doesn't show
 
-- **Real settlement.** `StubFacilitator` always returns success and
+- **Real settlement.** `FakeFacilitator` always returns success and
   does no on-chain work. To hit a live testnet, swap in
-  `CoinbaseFacilitator(baseUrl: 'https://x402.org/facilitator')` and
-  fund the demo wallet's address with Base Sepolia USDC.
+  `CoinbaseFacilitator::default($psr18Client, $factory)`, price the
+  resource with `PaymentRequiredBuilder::usdcOnBaseSepolia()`, and fund the demo wallet's address with Base Sepolia USDC.
 - **Replay protection across workers.** The example uses
-  `InMemoryNonceStore` (PaymentEnforcer's default). Production hosts
-  inject `Psr16NonceStore` against Redis — see the README's
-  Replay-protection section.
+  `InMemoryNonceStore`. Production hosts need an atomic store — see the
+  README's Replay-protection section.
 - **`PaymentResponseCache`.** Production hosts also install this
   before the enforcer to cover the "paid but didn't receive" gap.
   See `src/Server/PaymentResponseCache.php`.

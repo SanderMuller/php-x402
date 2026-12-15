@@ -215,7 +215,7 @@ Same Redis-backed PSR-16 store as the nonce store. TTL should comfortably exceed
 
 ## Unfinished payments
 
-A payment can stop halfway: the facilitator sent the transaction but it is not confirmed yet (`settlement_pending`), the facilitator cannot be reached, or your handler fails. Pass a `pendingPayments` store to `PaymentEnforcer` to let the buyer send **the same payment** again for one hour, or until it expires if it was never sent to settle (`maxTimeoutSeconds`, 60 seconds by default). It continues where it stopped, and the content is delivered once. Your handler can run a second time for it. Solana, Stellar and ERC-7710 payments have no nonce that `PaymentEnforcer` can claim, so for those only the facilitator can refuse a payment that is used twice.
+A payment can stop halfway: the facilitator sent the transaction but it is not confirmed yet (`settlement_pending`), the facilitator cannot be reached, or your handler fails. Pass a `pendingPayments` store to `PaymentEnforcer` to let the buyer send **the same payment** again for one hour, or until it expires if it was never sent to settle (`maxTimeoutSeconds`, 60 seconds by default). It continues where it stopped. Your handler can run a second time for it.
 
 ```php
 use X402\Replay\Psr16PendingPaymentStore;
@@ -223,52 +223,12 @@ use X402\Replay\Psr16PendingPaymentStore;
 $pendingPaymentStore = new Psr16PendingPaymentStore($psr16Cache);   // shared between all workers
 ```
 
-| What happened | Answer | Same payment sent again |
-|---|---|---|
-| Settlement pending | 202, with the transaction in the body and in `PAYMENT-RESPONSE` | 200 when the transaction confirmed, 202 while that is not known, 402 when it failed |
-| Facilitator failed | The `FacilitatorException` reaches your error handler | Verified or settled again. 400 when that fails and the buyer may already have paid |
-| Your handler failed | Its own answer or exception. The buyer is not charged | Verified again, and settled when your handler succeeds |
-
 Without a store, the second attempt is refused as a replay.
 
-Set the timeout of the facilitator's HTTP client longer than a settlement takes. In these cases a buyer can be charged without getting the content, so check the transaction on chain before you refund:
+> [!WARNING]
+> `PayingClient` signs a new payment on every call. Do not call it again after a 202, a 5xx or a timeout: the buyer can pay twice.
 
-- The facilitator settled after your client gave up. The second attempt gets a 400 with the facilitator's reason, not a 402, so clients do not pay again by themselves. After an earlier 202 it stays a 202, until the hour is over.
-- The worker was killed during the settlement. The second attempt gets a 400.
-- The connection was lost after the settlement, or the buyer sent the payment again while the first request was still running. The second attempt gets a 400. With [`PaymentResponseCache`](#response-cache-idempotency), the buyer gets the content by sending the payment again when the first request is done.
-- Your handler failed after a payment that was pending or unanswered before. The buyer can send the same payment again and is not charged twice, until the hour is over.
-
-`PayingClient` signs a new payment on every call, so do not call it again after a 202, a 5xx or a timeout. To send the same payment again, use `ChallengeSigner` with your own HTTP client:
-
-```php
-use Psr\Http\Client\NetworkExceptionInterface;
-use X402\Client\ChallengeSigner;
-
-$response = $http->sendRequest($request);
-
-if ($response->getStatusCode() === 402) {
-    $signed = (new ChallengeSigner($wallet, $limits))->answer($request, $response);
-
-    $timedOut = false;
-
-    for ($attempt = 0; $attempt < 10; $attempt++) {
-        try {
-            $response = $http->sendRequest($signed->request);
-            $status = $response->getStatusCode();
-
-            // After a timeout, a 400 can mean that the first request still runs.
-            if ($status !== 202 && $status < 500 && ! ($status === 400 && $timedOut)) {
-                break;
-            }
-        } catch (NetworkExceptionInterface) {
-            // The server may have the payment. Send the same one again.
-            $timedOut = true;
-        }
-
-        sleep(3);
-    }
-}
-```
+[`docs/unfinished-payments.md`](https://github.com/SanderMuller/php-x402/blob/main/docs/unfinished-payments.md) has the answers per case, the cases where a buyer is charged without getting the content, and a client that sends the same payment again.
 
 ## Event hooks and payment history
 

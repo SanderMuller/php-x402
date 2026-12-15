@@ -12,7 +12,7 @@ declare(strict_types=1);
  *   php examples/client.php
  *
  * The server gates `/premium` behind a 0.01 USDC payment on Base.
- * Uses `StubFacilitator` so no real network calls fire — the demo
+ * Uses `FakeFacilitator` so no real network calls fire — the demo
  * shows the full handshake (challenge issued → client signs → 402
  * loop completes → 200 with PAYMENT-RESPONSE) without spending real
  * funds or hitting a live facilitator.
@@ -27,8 +27,8 @@ use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use X402\Server\PaymentEnforcer;
 use X402\Server\StaticPriceTable;
+use X402\Testing\FakeFacilitator;
 use X402\Testing\PaymentRequiredBuilder;
-use X402\Testing\StubFacilitator;
 
 // ---------------------------------------------------------------------
 // Wiring: price table → enforcer → inner handler.
@@ -43,12 +43,12 @@ $priceTable->set(
         ->build(),
 );
 
-// `forTesting()` wires InMemoryNonceStore + ExactScheme. Demo only —
-// production hosts use the full constructor with a Redis-backed
-// Psr16NonceStore so replay protection holds across workers.
+// `forTesting()` wires in-memory stores + ExactScheme. Demo only —
+// production hosts use the full constructor with a atomic
+// nonce store, so replay protection holds across workers.
 $enforcer = PaymentEnforcer::forTesting(
     priceTable: $priceTable,
-    facilitator: new StubFacilitator(),    // always-success, no network
+    facilitator: new FakeFacilitator(),    // always-success, no network
     factory: $factory,
 );
 

@@ -12,7 +12,7 @@ declare(strict_types=1);
  *   php examples/client.php
  *
  * The wallet uses a hard-coded throwaway key — fine for this demo
- * because the server's StubFacilitator doesn't verify signatures
+ * because the server's FakeFacilitator doesn't verify signatures
  * against a real payer. Production clients use a KMS-backed wallet;
  * see docs/kms.md.
  */
