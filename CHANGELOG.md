@@ -5,6 +5,19 @@ All notable changes to `php-x402` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.8.1 - 2026-12-15
+
+<!-- verified-sha: b9f23fb7a14d921c607c5094083bfb7973206bdc -->
+### Changed
+
+- Without a `resourceResolver`, `PaymentEnforcer` now asks the `PriceTable` for the decoded path first, then for the encoded one.
+
+### Fixed
+
+- Fixed paid pages served without payment through an encoded path. When the router decodes paths, a request for `/%70remium` got the content of `/premium` for free, or for the price of a broader `RegexPriceTable` pattern. Affects 0.1.0–0.8.0, all installs that price by path (the default). See the [security advisories](https://github.com/SanderMuller/php-x402/security/advisories).
+
+**Full changelog:** https://github.com/SanderMuller/php-x402/compare/0.8.0...0.8.1
+
 ## 0.7.0 - 2026-05-10
 
 ### What's new
@@ -172,7 +185,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   
   
   ```
-  Ships ~70 default patterns (Agents / Assistants / Scrapers / Search crawlers / Undocumented) sourced from [https://knownagents.com](https://knownagents.com). Override the list with `patterns:`, extend it with `extra:`, or pass `patterns: []` to disable detection. Match is case-insensitive substring on the User-Agent.
+  Ships \~70 default patterns (Agents / Assistants / Scrapers / Search crawlers / Undocumented) sourced from [https://knownagents.com](https://knownagents.com). Override the list with `patterns:`, extend it with `extra:`, or pass `patterns: []` to disable detection. Match is case-insensitive substring on the User-Agent.
   
 - **`X402\Testing\FakeFacilitator`** — canonical test double, functional superset of the existing `StubFacilitator` (configurable outcomes) and `RecordingFacilitator` (call capture). One instance covers both:
   
@@ -242,7 +255,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Notes
 
-- `PaymentEnforcer::guardReplay()` reduced from ~50 lines to ~20. The hardcoded EIP-3009 normalisation (`Constants::TRANSFER_METHOD_EIP3009`, `eip155:` prefix matching) is gone — replay-key extraction is now entirely scheme-owned via `ReplayKeyExtractor`.
+- `PaymentEnforcer::guardReplay()` reduced from \~50 lines to \~20. The hardcoded EIP-3009 normalisation (`Constants::TRANSFER_METHOD_EIP3009`, `eip155:` prefix matching) is gone — replay-key extraction is now entirely scheme-owned via `ReplayKeyExtractor`.
 - Cache-key format changed in two ways: serialisation switched from `implode` to `json_encode`, and the PSR-15 path now mixes in HTTP method + resolved resource. Both invalidate 0.3.x on-disk format. `UPGRADING.md` describes a per-prefix bump or one-time miss-window strategy for adopters with persistent caches.
 - Eight new tests across `IdempotencyKeyBuilderTest`, `DecimalCompareTest`, and the existing `PaymentEnforcerTest` / `PaymentResponseCacheTest` — covering the BC fallback fall-through, cross-route replay, cross-method replay, resolver alignment, delimiter-bearing scope collisions, and empty-`bindingBytes` rejection.
 - No DTO shape change. No `NonceStoreContract` change. No behaviour change for built-in schemes (`Evm\ExactScheme`, `Evm\Permit2Scheme`, `Upto\UptoEvmScheme`, `Evm\Erc7710Scheme`, Stellar / Svm `ExactScheme`).
@@ -312,7 +325,7 @@ Idempotency past nonce, route patterns by regex, a CLI, and an `X402\Testing` na
 - **`PaymentEnforcer::forTesting()`** factory — wires `InMemoryNonceStore` + a single `Psr17Factory`. Renamed from `default()` (see below — the old name read as production-ready).
 - **`CoinbaseFacilitator::default()`** factory — single intersection-typed `RequestFactoryInterface&StreamFactoryInterface` slot replaces the three-PSR-factory ctor for the 99% case where one `Psr17Factory` plays both roles.
 - **`composer ci`** — bundles all five gates (`rector --dry-run`, `pint --test`, `phpstan`, `pest`, `lean-package-validator`) into one pre-push / CI command. `composer qa` (auto-fix variants) stays for local cleanup.
-- **Runnable example** under `examples/` — single-file PSR-15 server + Guzzle-backed paying client, ~80 LOC each. `StubFacilitator` settles locally so a new adopter sees the full 402 → sign → 200 flow without external services. Export-ignored from the dist tarball.
+- **Runnable example** under `examples/` — single-file PSR-15 server + Guzzle-backed paying client, \~80 LOC each. `StubFacilitator` settles locally so a new adopter sees the full 402 → sign → 200 flow without external services. Export-ignored from the dist tarball.
 
 ### Bug fixes
 
@@ -356,4 +369,4 @@ Idempotency past nonce, route patterns by regex, a CLI, and an `X402\Testing` na
 
 **Full Changelog**: https://github.com/SanderMuller/php-x402/commits/0.1.0
 
-## [Unreleased]
+## \[Unreleased\]
