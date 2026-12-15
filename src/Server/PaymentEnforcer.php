@@ -120,7 +120,7 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
         }
 
         $resource = $this->resolveResource($request);
-        $challenges = $this->priceTable->challengesFor($resource);
+        $challenges = $this->challengesFor($resource);
 
         if ($challenges === []) {
             return $handler->handle($request);
@@ -408,6 +408,25 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
                 'Nonce already used (replay attempt).',
             );
         }
+    }
+
+    /**
+     * The decoded path comes first, because routers decode `/%70remium` and
+     * serve `/premium`. The encoded one could be free, or match a cheaper
+     * pattern. A `resourceResolver` returns the name the price table knows,
+     * so that name comes first.
+     *
+     * @return list<PaymentRequired>
+     */
+    private function challengesFor(string $resource): array
+    {
+        $decoded = rawurldecode($resource);
+        [$first, $second] = $this->resourceResolver === null ? [$decoded, $resource] : [$resource, $decoded];
+        $challenges = $this->priceTable->challengesFor($first);
+
+        return $challenges === [] && $first !== $second
+            ? $this->priceTable->challengesFor($second)
+            : $challenges;
     }
 
     private function resolveResource(ServerRequestInterface $request): string

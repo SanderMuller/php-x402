@@ -22,6 +22,8 @@ use X402\Schemes\Evm\ExactScheme;
 use X402\Schemes\SchemeContract;
 use X402\Server\EnforcementPolicy;
 use X402\Server\PaymentEnforcer;
+use X402\Server\PriceTable;
+use X402\Server\RegexPriceTable;
 use X402\Server\ResourceResolver;
 use X402\Server\StaticPriceTable;
 use X402\Testing\FakeFacilitator;
@@ -619,4 +621,89 @@ it('does NOT claim nonces for custom non-RKE schemes — defers to facilitator (
         ->and($facilitator->settleCalls())->toHaveCount(2)
         ->and($first->getStatusCode())->toBe(200)
         ->and($second->getStatusCode())->toBe(200);
+});
+
+function pricedAt(string $amount): PaymentRequired
+{
+    return new PaymentRequired(
+        scheme: 'exact',
+        network: 'eip155:84532',
+        amount: $amount,
+        asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+        payTo: '0xabc0000000000000000000000000000000000000',
+    );
+}
+
+it('does not give a priced resource away through an encoded path', function (PriceTable $prices, string $path): void {
+    $enforcer = PaymentEnforcer::forTesting($prices, new FakeFacilitator(), new Psr17Factory());
+    $handler = new EnforcerCountingHandler();
+
+    $response = $enforcer->process(new ServerRequest('GET', $path), $handler);
+
+    expect($response->getStatusCode())->toBe(402)
+        ->and($handler->calls)->toBe(0);
+})->with([
+    'static table' => [fn (): PriceTable => new StaticPriceTable(['/premium' => [pricedAt('10000')]]), '/%70remium'],
+    'static table, encoded key' => [fn (): PriceTable => new StaticPriceTable(['/caf%C3%A9' => [pricedAt('10000')]]), '/caf%C3%A9'],
+    'regex table' => [function (): PriceTable {
+        $table = new RegexPriceTable();
+        $table->add('#^/premium/#', pricedAt('10000'));
+
+        return $table;
+    }, '/%70remium/1'],
+]);
+
+it('does not sell a page for the price of a broader pattern through an encoded path', function (): void {
+    $table = new RegexPriceTable();
+    $table->add('#^/premium$#', pricedAt('10000'));
+    $table->add('#^/#', pricedAt('1'));
+    $enforcer = PaymentEnforcer::forTesting($table, new FakeFacilitator(), new Psr17Factory());
+
+    $challenge = $enforcer->process(new ServerRequest('GET', '/%70remium'), new OkHandler());
+
+    expect((string) $challenge->getBody())->toContain('"maxAmountRequired":"10000"');
+});
+
+it('still serves a resource without a price through an encoded path', function (): void {
+    $prices = new StaticPriceTable(['/premium' => [pricedAt('10000')]]);
+    $enforcer = PaymentEnforcer::forTesting($prices, new FakeFacilitator(), new Psr17Factory());
+
+    expect($enforcer->process(new ServerRequest('GET', '/%66ree'), new OkHandler())->getStatusCode())->toBe(200);
+});
+
+it('asks for the price of the exact name that a resourceResolver returns', function (): void {
+    // The Laravel adapter has a price table for one name, and it throws on any other.
+    $prices = new class implements PriceTable {
+        public function challengesFor(string $resource): array
+        {
+            return $resource === '/caf%C3%A9' ? [pricedAt('10000')] : throw new LogicException('Unknown: ' . $resource);
+        }
+    };
+    $factory = new Psr17Factory();
+    $enforcer = new PaymentEnforcer(
+        priceTable: $prices,
+        facilitator: new FakeFacilitator(),
+        nonceStore: new InMemoryNonceStore(),
+        schemes: ['exact' => new ExactScheme()],
+        responseFactory: $factory,
+        streamFactory: $factory,
+        resourceResolver: static fn (): string => '/caf%C3%A9',
+    );
+
+    expect($enforcer->process(new ServerRequest('GET', '/caf%C3%A9'), new OkHandler())->getStatusCode())->toBe(402);
+});
+
+it('asks for payment when a resourceResolver returns the encoded path', function (): void {
+    $factory = new Psr17Factory();
+    $enforcer = new PaymentEnforcer(
+        priceTable: new StaticPriceTable(['/premium' => [pricedAt('10000')]]),
+        facilitator: new FakeFacilitator(),
+        nonceStore: new InMemoryNonceStore(),
+        schemes: ['exact' => new ExactScheme()],
+        responseFactory: $factory,
+        streamFactory: $factory,
+        resourceResolver: static fn (ServerRequestInterface $request): string => $request->getUri()->getPath(),
+    );
+
+    expect($enforcer->process(new ServerRequest('GET', '/%70remium'), new OkHandler())->getStatusCode())->toBe(402);
 });
