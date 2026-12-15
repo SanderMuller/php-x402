@@ -162,9 +162,27 @@ it('AuthorizationSigner produces a payload with signature + authorization', func
         '0x' . str_repeat('b', 64),
     );
 
-    expect($signed)->toHaveKey('signature')->toHaveKey('authorization');
-    expect($signed['signature'])->toMatch('/^0x[0-9a-f]{130}$/');
-    expect($signed['authorization'])->toBe($vector['message']);
+    expect($signed)->toHaveKeys(['signature', 'authorization'])
+        ->and($signed['signature'])
+        ->toMatch('/^0x[0-9a-f]{130}$/');
+    // Facilitators refuse numeric timestamps, so the wire shape has strings.
+    expect($signed['authorization'])->toBe([
+        ...$vector['message'],
+        'validAfter' => (string) $vector['message']['validAfter'],
+        'validBefore' => (string) $vector['message']['validBefore'],
+    ]);
+});
+
+it('AuthorizationSigner output can be hashed again to recover the signer', function (): void {
+    $vector = loadVectors()[0];
+    $key = '0x' . str_repeat('b', 64);
+    $signed = (new AuthorizationSigner())->sign($vector['domain'], $vector['message'], $key);
+
+    $digest = (new Eip712Hasher())->digest($vector['domain'], $signed['authorization']);
+
+    expect($digest)->toBe($vector['expectedDigest'])
+        ->and(strtolower((new SignatureVerifier())->recover($digest, $signed['signature'])))
+        ->toBe(strtolower((new PrivateKeyWallet($key))->address()));
 });
 
 it('produces 32-byte random nonces', function (): void {

@@ -20,7 +20,9 @@ This package signs and verifies x402 payment authorizations using EVM private ke
 
 Server-side enforcement (`PaymentEnforcer`) refuses a payment whose `(network, from, nonce)` tuple has already been used within the authorization's `validBefore` window. Skipping the `NonceStoreContract` injection or wiring an in-memory store across multiple worker processes **breaks replay protection** — funds could be re-charged on the same authorization.
 
-The shipped `Psr16NonceStore` uses get + set (small TOCTOU window). For strict correctness under high concurrency, wire a Redis-backed PSR-16 cache (Redis SETNX is atomic) or use the Laravel adapter's `LaravelNonceStore` which calls `Cache::add()`.
+With a `pendingPayments` store, `PaymentEnforcer` accepts one kind of repeat: the exact same payment header, for the same method and resource, when its first attempt was not finished (settlement pending, a facilitator error, or a failed handler). `PendingPaymentStoreContract::take()` must be atomic. If two workers can take the same entry, the content can be delivered twice for one payment.
+
+The shipped `Psr16NonceStore` uses `has()` + `set()`, so two workers can claim the same nonce, with a Redis-backed cache too. In production, implement `NonceStoreContract` with Redis `SET NX EX`, or use the Laravel adapter's `LaravelNonceStore`, which calls `Cache::add()`.
 
 ## Facilitator trust
 

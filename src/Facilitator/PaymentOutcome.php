@@ -23,8 +23,9 @@ use X402\Protocol\PaymentSignature;
  *   - `SettleSucceeded` : `settle` populated, `verify` null, `reason`
  *                         null, `exception` null.
  *   - `SettlePending`   : `settle` populated (with `success=false`,
- *                         non-empty `tracker`, empty `transaction`),
- *                         `verify` null, `reason` null, `exception` null.
+ *                         non-empty `tracker`, `transaction` when it was
+ *                         already sent), `verify` null, `reason` null,
+ *                         `exception` null.
  *   - `SettleFailed`    : `settle` populated (with `success=false`),
  *                         `verify` null, `reason` = `errorReason`,
  *                         `exception` null.

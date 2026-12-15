@@ -23,6 +23,7 @@ use X402\Protocol\PaymentSignature;
  *         onOutcome: function (PaymentOutcome $o, array $ctx): void {
  *             match ($o->kind) {
  *                 PaymentOutcomeKind::SettleSucceeded => $events->dispatch(new PaymentSettled(...)),
+ *                 PaymentOutcomeKind::SettlePending => $events->dispatch(new PaymentPending(...)),
  *                 default => $events->dispatch(new PaymentRejected(...)),
  *             };
  *         },
@@ -50,7 +51,7 @@ use X402\Protocol\PaymentSignature;
  *   - `supported()` and `discoverResources()` pass through unchanged
  *     — they don't fire outcomes.
  *   - `onOutcome` exceptions propagate from `VerifyRejected`,
- *     `SettleSucceeded`, and `SettleFailed` paths — listener throws
+ *     `SettleSucceeded`, `SettlePending`, and `SettleFailed` paths — listener throws
  *     are treated as programmer error and surface to the caller
  *     unchanged.
  *   - `onOutcome` exceptions are *swallowed* on `VerifyError` and
@@ -62,15 +63,13 @@ use X402\Protocol\PaymentSignature;
  *     on success / rejection paths, swallowed on `*-error` paths.
  *     Defensive `?? []` or try/catch belongs inside the closure body
  *     if the caller's request lookup can fail.
- *   - `captureContext` runs once per outcome. A single paid request
- *     causes two invocations (one before verify, one before settle).
- *     If you want memoisation, capture the result inside lexical
- *     scope yourself; the dispatcher does not memoise.
+ *   - `captureContext` runs once per outcome. A successful verify emits
+ *     no outcome.
  */
 final readonly class DispatchingFacilitator implements FacilitatorClient
 {
     /**
-     * @param  Closure(PaymentOutcome, array<string, mixed>): void|null  $onOutcome  Invoked on every non-trivial outcome (`VerifyRejected`, `VerifyError`, `SettleSucceeded`, `SettleFailed`, `SettleError`). Pass `null` to disable dispatch (the wrapper then behaves like a passthrough).
+     * @param  Closure(PaymentOutcome, array<string, mixed>): void|null  $onOutcome  Invoked on every non-trivial outcome (`VerifyRejected`, `VerifyError`, `SettleSucceeded`, `SettlePending`, `SettleFailed`, `SettleError`). Pass `null` to disable dispatch (the wrapper then behaves like a passthrough).
      * @param  Closure(): array<string, mixed>|null  $captureContext  Returns host-supplied context (request user id, IP, trace id). Defaults to returning `[]` when null.
      * @param  Closure(string): string|null  $resourceFormatter  Maps `challenge->resource ?? ''` to the canonical resource string surfaced on `PaymentOutcome::$resource`. Defaults to identity.
      */

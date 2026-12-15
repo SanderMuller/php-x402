@@ -9,11 +9,13 @@ namespace X402\Protocol;
  * `result._meta["x402/payment-response"]` on MCP transport).
  *
  * Spec v2 §5.3.2 fields: `success` (bool, required), `transaction` (string,
- * required, empty on failure), `network` (string, required), `payer`
+ * required, empty when none was sent), `network` (string, required), `payer`
  * (optional), `amount` (optional — actual settled atomic units, used by
  * the `upto` scheme), `extensions` (optional), `tracker` (optional —
  * facilitator-issued correlation id surfaced on async-settlement
- * pending receipts; mirrors `SettleResult::$tracker`).
+ * pending receipts; mirrors `SettleResult::$tracker`), `errorReason`
+ * (optional — `settlement_pending` when the transaction was sent but is
+ * not confirmed yet).
  *
  * **Wire-shape stability.** `tracker` is only emitted by `toArray()`
  * when non-null and non-empty, so settled-state receipts (which never
@@ -39,6 +41,7 @@ final readonly class PaymentResponse
         public ?string $amount = null,
         public ?array $extensions = null,
         public ?string $tracker = null,
+        public ?string $errorReason = null,
     ) {}
 
     public function isPending(): bool
@@ -68,6 +71,10 @@ final readonly class PaymentResponse
 
         if ($this->tracker !== null && $this->tracker !== '') {
             $out['tracker'] = $this->tracker;
+        }
+
+        if ($this->errorReason !== null && $this->errorReason !== '') {
+            $out['errorReason'] = $this->errorReason;
         }
 
         return $out;

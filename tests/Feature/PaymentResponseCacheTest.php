@@ -111,7 +111,7 @@ function signedPaymentRequest(string $nonce = '0xabc', string $from = '0xfrom'):
     );
 
     return (new ServerRequest('GET', '/premium'))
-        ->withHeader(Version::V1->signatureHeader(), $signature->toHeader());
+        ->withHeader(Version::V2->signatureHeader(), $signature->toHeader());
 }
 
 it('passes through when no payment header is present', function (): void {
@@ -133,7 +133,7 @@ it('caches a paid 200 response and replays it on duplicate auth', function (): v
 
     $paidResponse = new PsrResponse(
         200,
-        ['Content-Type' => 'text/plain', Version::V1->responseHeader() => 'eyJ0eCI6IjB4Li4uIn0='],
+        ['Content-Type' => 'text/plain', Version::V2->responseHeader() => 'eyJ0eCI6IjB4Li4uIn0='],
         'protected resource',
     );
     $handler = new CountingHandler($paidResponse);
@@ -144,7 +144,7 @@ it('caches a paid 200 response and replays it on duplicate auth', function (): v
     expect($handler->calls)->toBe(1)                                            // inner handler hit ONCE total
         ->and($first->getStatusCode())->toBe(200)
         ->and((string) $second->getBody())->toBe('protected resource')
-        ->and($second->getHeaderLine(Version::V1->responseHeader()))->toBe('eyJ0eCI6IjB4Li4uIn0=');
+        ->and($second->getHeaderLine(Version::V2->responseHeader()))->toBe('eyJ0eCI6IjB4Li4uIn0=');
 });
 
 it('does not cache 402 responses', function (): void {
@@ -178,7 +178,7 @@ it('keys per nonce — different nonces are independent', function (): void {
     $middleware = new PaymentResponseCache(cache: $cache, responseFactory: $factory, streamFactory: $factory, schemes: ['exact' => new ExactScheme()]);
     $handler = new CountingHandler(new PsrResponse(
         200,
-        [Version::V1->responseHeader() => 'eyJ4IjoxfQ=='],
+        [Version::V2->responseHeader() => 'eyJ4IjoxfQ=='],
         'paid',
     ));
 
@@ -196,7 +196,7 @@ it('skips on a malformed payment header — lets PaymentEnforcer issue the 400',
     $handler = new CountingHandler(new PsrResponse(400));
 
     $request = (new ServerRequest('GET', '/premium'))
-        ->withHeader(Version::V1->signatureHeader(), 'not-a-valid-base64-payload!!!');
+        ->withHeader(Version::V2->signatureHeader(), 'not-a-valid-base64-payload!!!');
 
     $middleware->process($request, $handler);
 
@@ -211,7 +211,7 @@ it('does not replay when the signature differs but tuple is identical (forge gua
 
     $paid = new PsrResponse(
         200,
-        [Version::V1->responseHeader() => 'eyJ4IjoxfQ=='],
+        [Version::V2->responseHeader() => 'eyJ4IjoxfQ=='],
         'protected',
     );
     $handler = new CountingHandler($paid);
@@ -227,7 +227,7 @@ it('does not replay when the signature differs but tuple is identical (forge gua
     ))->toHeader();
 
     $middleware->process(
-        (new ServerRequest('GET', '/premium'))->withHeader(Version::V1->signatureHeader(), $legit),
+        (new ServerRequest('GET', '/premium'))->withHeader(Version::V2->signatureHeader(), $legit),
         $handler,
     );
 
@@ -245,7 +245,7 @@ it('does not replay when the signature differs but tuple is identical (forge gua
     ))->toHeader();
 
     $middleware->process(
-        (new ServerRequest('GET', '/premium'))->withHeader(Version::V1->signatureHeader(), $forged),
+        (new ServerRequest('GET', '/premium'))->withHeader(Version::V2->signatureHeader(), $forged),
         $handler,
     );
 
@@ -260,7 +260,7 @@ it('falls through to handler when the cached snapshot is malformed', function ()
 
     // Pre-poison the cache with garbage at the key for our request.
     $request = signedPaymentRequest();
-    $headerLine = $request->getHeaderLine(Version::V1->signatureHeader());
+    $headerLine = $request->getHeaderLine(Version::V2->signatureHeader());
     $key = IdempotencyKeyBuilder::build(
         network: 'eip155:8453',
         from: '0xfrom',
@@ -272,7 +272,7 @@ it('falls through to handler when the cached snapshot is malformed', function ()
 
     $paid = new PsrResponse(
         200,
-        [Version::V1->responseHeader() => 'eyJ4IjoxfQ=='],
+        [Version::V2->responseHeader() => 'eyJ4IjoxfQ=='],
         'fresh-response',
     );
     $handler = new CountingHandler($paid);
@@ -295,7 +295,7 @@ it('caches Permit2 paid responses (regression — pre-0.3.0 this missed)', funct
 
     $paid = new PsrResponse(
         200,
-        [Version::V1->responseHeader() => 'eyJ4IjoxfQ=='],
+        [Version::V2->responseHeader() => 'eyJ4IjoxfQ=='],
         'permit2-response',
     );
     $handler = new CountingHandler($paid);
@@ -313,7 +313,7 @@ it('caches Permit2 paid responses (regression — pre-0.3.0 this missed)', funct
         ],
     );
     $request = (new ServerRequest('GET', '/premium'))
-        ->withHeader(Version::V1->signatureHeader(), $signature->toHeader());
+        ->withHeader(Version::V2->signatureHeader(), $signature->toHeader());
 
     $middleware->process($request, $handler);
     $second = $middleware->process($request, $handler);
@@ -334,7 +334,7 @@ it('caches numeric-nonce exact-scheme responses (regression — stringOrNull wou
 
     $paid = new PsrResponse(
         200,
-        [Version::V1->responseHeader() => 'eyJ4IjoxfQ=='],
+        [Version::V2->responseHeader() => 'eyJ4IjoxfQ=='],
         'numeric-nonce-response',
     );
     $handler = new CountingHandler($paid);
@@ -352,7 +352,7 @@ it('caches numeric-nonce exact-scheme responses (regression — stringOrNull wou
         ],
     );
     $request = (new ServerRequest('GET', '/premium'))
-        ->withHeader(Version::V1->signatureHeader(), $signature->toHeader());
+        ->withHeader(Version::V2->signatureHeader(), $signature->toHeader());
 
     $middleware->process($request, $handler);
     $second = $middleware->process($request, $handler);
@@ -367,7 +367,7 @@ it('warns and skips cache when scheme is registered but extractor cannot parse t
     // ('exact'), so $schemes[scheme] lookup succeeds, but
     // ExactScheme::replayKey throws on the missing `authorization`
     // field. Without an explicit warning, the cache silently drops
-    // this — and a dropped-response retry would 402 as a replay.
+    // this — and a dropped-response retry would 400 as a replay.
     $cache = new IdempotencyArrayCache();
     $factory = new Psr17Factory();
 
@@ -405,7 +405,7 @@ it('warns and skips cache when scheme is registered but extractor cannot parse t
         ],
     );
     $request = (new ServerRequest('GET', '/premium'))
-        ->withHeader(Version::V1->signatureHeader(), $signature->toHeader());
+        ->withHeader(Version::V2->signatureHeader(), $signature->toHeader());
 
     $middleware->process($request, $handler);
 
@@ -416,7 +416,7 @@ it('warns and skips cache when scheme is registered but extractor cannot parse t
 
 it('does not emit warning-level logs from public traffic (drift signal stays at debug)', function (): void {
     // Cache sits on the unauthenticated edge — an attacker can send any
-    // X-PAYMENT header. Drift detection fires on every skip path, but
+    // PAYMENT-SIGNATURE header. Drift detection fires on every skip path, but
     // must stay at debug so warning-level logs are not spoofable from
     // public traffic.
     $cache = new IdempotencyArrayCache();
@@ -455,7 +455,7 @@ it('does not emit warning-level logs from public traffic (drift signal stays at 
         payload: ['signature' => '0xsig', 'authorization' => ['from' => '0xa', 'nonce' => '0xb', 'validBefore' => 9999999999]],
     ))->toHeader();
     $middleware->process(
-        (new ServerRequest('GET', '/premium'))->withHeader(Version::V1->signatureHeader(), $unknownScheme),
+        (new ServerRequest('GET', '/premium'))->withHeader(Version::V2->signatureHeader(), $unknownScheme),
         $handler,
     );
 
@@ -467,7 +467,7 @@ it('does not emit warning-level logs from public traffic (drift signal stays at 
         payload: ['signature' => '0xsig', 'permit2Authorization' => ['from' => '0xa', 'nonce' => '0xb']],
     ))->toHeader();
     $middleware->process(
-        (new ServerRequest('GET', '/premium'))->withHeader(Version::V1->signatureHeader(), $skewed),
+        (new ServerRequest('GET', '/premium'))->withHeader(Version::V2->signatureHeader(), $skewed),
         $handler,
     );
 
@@ -477,7 +477,7 @@ it('does not emit warning-level logs from public traffic (drift signal stays at 
 });
 
 it('strips Set-Cookie and Authorization from the cached snapshot (privacy)', function (): void {
-    // Without the allow-list filter, a replay of the same X-PAYMENT
+    // Without the allow-list filter, a replay of the same PAYMENT-SIGNATURE
     // header (e.g. stolen from logs) would hand the replayer the
     // original buyer's session cookies. Hard-block these regardless of
     // allow-list.
@@ -493,7 +493,7 @@ it('strips Set-Cookie and Authorization from the cached snapshot (privacy)', fun
     $paid = new PsrResponse(
         200,
         [
-            Version::V1->responseHeader() => 'eyJ4IjoxfQ==',
+            Version::V2->responseHeader() => 'eyJ4IjoxfQ==',
             'Content-Type' => 'application/json',
             'Set-Cookie' => 'session=secret-buyer-session',
             'Authorization' => 'Bearer secret-buyer-token',
@@ -508,7 +508,7 @@ it('strips Set-Cookie and Authorization from the cached snapshot (privacy)', fun
     expect($replay->hasHeader('Set-Cookie'))->toBeFalse()
         ->and($replay->hasHeader('Authorization'))->toBeFalse()
         ->and($replay->getHeaderLine('Content-Type'))->toBe('application/json')
-        ->and($replay->getHeaderLine(Version::V1->responseHeader()))->toBe('eyJ4IjoxfQ==');
+        ->and($replay->getHeaderLine(Version::V2->responseHeader()))->toBe('eyJ4IjoxfQ==');
 });
 
 it('hard-blocks Set-Cookie even when caller adds it to the allow-list', function (): void {
@@ -530,7 +530,7 @@ it('hard-blocks Set-Cookie even when caller adds it to the allow-list', function
     $paid = new PsrResponse(
         200,
         [
-            Version::V1->responseHeader() => 'eyJ4IjoxfQ==',
+            Version::V2->responseHeader() => 'eyJ4IjoxfQ==',
             'Set-Cookie' => 'session=secret',
         ],
         'paid',
@@ -559,7 +559,7 @@ it('honours an extended allow-list for app-specific headers (e.g. ETag)', functi
     $paid = new PsrResponse(
         200,
         [
-            Version::V1->responseHeader() => 'eyJ4IjoxfQ==',
+            Version::V2->responseHeader() => 'eyJ4IjoxfQ==',
             'X-Request-Id' => 'req-abc',
         ],
         'paid',
@@ -598,15 +598,12 @@ it('accepts mixed scheme maps (RKE + non-RKE), filters non-RKEs out internally',
         public function verifyShape(PaymentSignature $signature, PaymentRequired $challenge): void {}
     };
 
-    $middleware = new PaymentResponseCache(
+    expect(fn (): PaymentResponseCache => new PaymentResponseCache(
         cache: $cache,
         responseFactory: $factory,
         streamFactory: $factory,
         schemes: ['exact' => new ExactScheme(), 'custom' => $nonRke],
-    );
-
-    // exact (RKE) still caches; custom (non-RKE) falls through.
-    expect($middleware)->toBeInstanceOf(PaymentResponseCache::class);
+    ))->not->toThrow(Throwable::class);
 });
 
 it('does not cache responses with Content-Encoding (variant-specific representation)', function (): void {
@@ -624,7 +621,7 @@ it('does not cache responses with Content-Encoding (variant-specific representat
     $paid = new PsrResponse(
         200,
         [
-            Version::V1->responseHeader() => 'eyJ4IjoxfQ==',
+            Version::V2->responseHeader() => 'eyJ4IjoxfQ==',
             'Content-Type' => 'application/json',
             'Content-Encoding' => 'gzip',
         ],
@@ -652,7 +649,7 @@ it('does not cache 206 Partial Content responses (range mismatch on retry)', fun
     $paid = new PsrResponse(
         206,
         [
-            Version::V1->responseHeader() => 'eyJ4IjoxfQ==',
+            Version::V2->responseHeader() => 'eyJ4IjoxfQ==',
             'Content-Range' => 'bytes 0-499/1000',
         ],
         'partial',
@@ -679,7 +676,7 @@ it('does not cache responses with Vary header (content-negotiated representation
     $paid = new PsrResponse(
         200,
         [
-            Version::V1->responseHeader() => 'eyJ4IjoxfQ==',
+            Version::V2->responseHeader() => 'eyJ4IjoxfQ==',
             'Vary' => 'Accept-Language',
         ],
         'bonjour',
@@ -715,7 +712,7 @@ it('strips hard-blocked headers on rebuild from stale (pre-0.3.0) cached snapsho
     // intent (we want to test rebuild()'s hard-block, not the hash
     // derivation).
     $request = signedPaymentRequest(nonce: '0xstale-nonce');
-    $headerLine = $request->getHeaderLine(Version::V1->signatureHeader());
+    $headerLine = $request->getHeaderLine(Version::V2->signatureHeader());
     $key = IdempotencyKeyBuilder::build(
         network: 'eip155:8453',
         from: '0xfrom',
@@ -731,7 +728,7 @@ it('strips hard-blocked headers on rebuild from stale (pre-0.3.0) cached snapsho
         'reason' => 'OK',
         'headers' => [
             'Content-Type' => ['application/json'],
-            'X-PAYMENT-RESPONSE' => ['eyJ4IjoxfQ=='],
+            'PAYMENT-RESPONSE' => ['eyJ4IjoxfQ=='],
             'Set-Cookie' => ['session=secret-old-buyer'],
             'Authorization' => ['Bearer secret-old-token'],
         ],
@@ -759,7 +756,7 @@ it('preserves Location header for paid POST 201 responses (allow-list covers 2xx
     $paid = new PsrResponse(
         201,
         [
-            Version::V1->responseHeader() => 'eyJ4IjoxfQ==',
+            Version::V2->responseHeader() => 'eyJ4IjoxfQ==',
             'Location' => '/created/42',
             'Content-Type' => 'application/json',
         ],
@@ -783,10 +780,10 @@ it('rejects pre-0.3.0 cached snapshots with 206 status (fails closed on read pat
         streamFactory: $factory,
         schemes: ['exact' => new ExactScheme()],
     );
-    $handler = new CountingHandler(new PsrResponse(200, [Version::V1->responseHeader() => 'eyJ4IjoxfQ=='], 'fresh'));
+    $handler = new CountingHandler(new PsrResponse(200, [Version::V2->responseHeader() => 'eyJ4IjoxfQ=='], 'fresh'));
 
     $request = signedPaymentRequest(nonce: '0xstale-206');
-    $headerLine = $request->getHeaderLine(Version::V1->signatureHeader());
+    $headerLine = $request->getHeaderLine(Version::V2->signatureHeader());
     $key = IdempotencyKeyBuilder::build(
         network: 'eip155:8453',
         from: '0xfrom',
@@ -817,10 +814,10 @@ it('rejects pre-0.3.0 cached snapshots with variant headers (Content-Encoding)',
         streamFactory: $factory,
         schemes: ['exact' => new ExactScheme()],
     );
-    $handler = new CountingHandler(new PsrResponse(200, [Version::V1->responseHeader() => 'eyJ4IjoxfQ=='], 'fresh'));
+    $handler = new CountingHandler(new PsrResponse(200, [Version::V2->responseHeader() => 'eyJ4IjoxfQ=='], 'fresh'));
 
     $request = signedPaymentRequest(nonce: '0xstale-gzip');
-    $headerLine = $request->getHeaderLine(Version::V1->signatureHeader());
+    $headerLine = $request->getHeaderLine(Version::V2->signatureHeader());
     $key = IdempotencyKeyBuilder::build(
         network: 'eip155:8453',
         from: '0xfrom',
@@ -842,7 +839,7 @@ it('rejects pre-0.3.0 cached snapshots with variant headers (Content-Encoding)',
         ->and((string) $response->getBody())->toBe('fresh');
 });
 
-it('does not replay a paid response across different request URIs even with the same X-PAYMENT', function (): void {
+it('does not replay a paid response across different request URIs even with the same PAYMENT-SIGNATURE', function (): void {
     // A signed `PaymentSignature` does not bind the resource URI it was
     // signed against — it only commits to (network, scheme, payload).
     // Without route scoping in the cache key, a paid response for
@@ -873,12 +870,12 @@ it('does not replay a paid response across different request URIs even with the 
 
     $aResponse = new PsrResponse(
         200,
-        [Version::V1->responseHeader() => 'eyJhIjoxfQ=='],
+        [Version::V2->responseHeader() => 'eyJhIjoxfQ=='],
         'route-A-body',
     );
     $bResponse = new PsrResponse(
         200,
-        [Version::V1->responseHeader() => 'eyJiIjoyfQ=='],
+        [Version::V2->responseHeader() => 'eyJiIjoyfQ=='],
         'route-B-body',
     );
 
@@ -886,9 +883,9 @@ it('does not replay a paid response across different request URIs even with the 
     $bHandler = new CountingHandler($bResponse);
 
     $aRequest = (new ServerRequest('GET', '/premium-A'))
-        ->withHeader(Version::V1->signatureHeader(), $headerValue);
+        ->withHeader(Version::V2->signatureHeader(), $headerValue);
     $bRequest = (new ServerRequest('GET', '/premium-B'))
-        ->withHeader(Version::V1->signatureHeader(), $headerValue);
+        ->withHeader(Version::V2->signatureHeader(), $headerValue);
 
     $middleware->process($aRequest, $aHandler);
     $bResult = $middleware->process($bRequest, $bHandler);
@@ -920,15 +917,15 @@ it('does not replay a paid response across different HTTP methods on the same UR
     );
     $headerValue = $signature->toHeader();
 
-    $getHandler = new CountingHandler(new PsrResponse(200, [Version::V1->responseHeader() => 'eyJ4IjoxfQ=='], 'GET-body'));
-    $postHandler = new CountingHandler(new PsrResponse(201, [Version::V1->responseHeader() => 'eyJ4IjoxfQ=='], 'POST-body'));
+    $getHandler = new CountingHandler(new PsrResponse(200, [Version::V2->responseHeader() => 'eyJ4IjoxfQ=='], 'GET-body'));
+    $postHandler = new CountingHandler(new PsrResponse(201, [Version::V2->responseHeader() => 'eyJ4IjoxfQ=='], 'POST-body'));
 
     $middleware->process(
-        (new ServerRequest('GET', '/resource'))->withHeader(Version::V1->signatureHeader(), $headerValue),
+        (new ServerRequest('GET', '/resource'))->withHeader(Version::V2->signatureHeader(), $headerValue),
         $getHandler,
     );
     $postResult = $middleware->process(
-        (new ServerRequest('POST', '/resource'))->withHeader(Version::V1->signatureHeader(), $headerValue),
+        (new ServerRequest('POST', '/resource'))->withHeader(Version::V2->signatureHeader(), $headerValue),
         $postHandler,
     );
 
@@ -943,7 +940,7 @@ it('uses the configured resourceResolver so cache scoping aligns with PaymentEnf
     // hits the cache. If the cache used raw URI but the enforcer used
     // a normalized path, equivalent retries (host alias, query
     // normalization, custom name-based resolver) would miss the
-    // cache and 402 as a replay.
+    // cache and 400 as a replay.
     $cache = new IdempotencyArrayCache();
     $factory = new Psr17Factory();
 
@@ -971,13 +968,13 @@ it('uses the configured resourceResolver so cache scoping aligns with PaymentEnf
 
     $handler = new CountingHandler(new PsrResponse(
         200,
-        [Version::V1->responseHeader() => 'eyJ4IjoxfQ=='],
+        [Version::V2->responseHeader() => 'eyJ4IjoxfQ=='],
         'paid',
     ));
 
     // Two URIs that the resolver collapses to the same logical resource.
-    $v1 = (new ServerRequest('GET', '/api/v1/premium'))->withHeader(Version::V1->signatureHeader(), $headerValue);
-    $v2 = (new ServerRequest('GET', '/api/v2/premium'))->withHeader(Version::V1->signatureHeader(), $headerValue);
+    $v1 = (new ServerRequest('GET', '/api/v1/premium'))->withHeader(Version::V2->signatureHeader(), $headerValue);
+    $v2 = (new ServerRequest('GET', '/api/v2/premium'))->withHeader(Version::V2->signatureHeader(), $headerValue);
 
     $middleware->process($v1, $handler);
     $middleware->process($v2, $handler);
@@ -1001,7 +998,7 @@ it('does not cache pending (202) responses — direct read of isPending() on the
 
     $handler = new CountingHandler(new PsrResponse(
         202,
-        ['Content-Type' => 'application/json', Version::V1->responseHeader() => $pendingReceipt],
+        ['Content-Type' => 'application/json', Version::V2->responseHeader() => $pendingReceipt],
         '{"status":"pending","tracker":"tracker-async-1"}',
     ));
 
@@ -1028,11 +1025,54 @@ it('still caches a settled (200) response carrying a non-pending receipt — gua
 
     $handler = new CountingHandler(new PsrResponse(
         200,
-        ['Content-Type' => 'text/plain', Version::V1->responseHeader() => $settledReceipt],
+        ['Content-Type' => 'text/plain', Version::V2->responseHeader() => $settledReceipt],
         'protected',
     ));
 
     $middleware->process(signedPaymentRequest(), $handler);
 
     expect($cache->store)->toHaveCount(1);
+});
+
+it('replays on the v1 headers when configured for v1', function (): void {
+    $factory = new Psr17Factory();
+    $middleware = new PaymentResponseCache(
+        cache: new IdempotencyArrayCache(),
+        responseFactory: $factory,
+        streamFactory: $factory,
+        schemes: ['exact' => new ExactScheme()],
+        options: new PaymentResponseCacheOptions(version: Version::V1),
+    );
+    $handler = new CountingHandler(new PsrResponse(200, ['X-PAYMENT-RESPONSE' => 'eyJ4IjoxfQ=='], 'paid'));
+    $request = (new ServerRequest('GET', '/premium'))
+        ->withHeader('X-PAYMENT', signedPaymentRequest()->getHeaderLine('PAYMENT-SIGNATURE'));
+
+    $middleware->process($request, $handler);
+    $replay = $middleware->process($request, $handler);
+
+    expect($handler->calls)->toBe(1)
+        ->and((string) $replay->getBody())->toBe('paid')
+        ->and($replay->hasHeader('X-PAYMENT-RESPONSE'))->toBeTrue();
+});
+
+it('uses a key every PSR-16 store accepts by default', function (): void {
+    $cache = new IdempotencyArrayCache();
+    $factory = new Psr17Factory();
+    $middleware = new PaymentResponseCache(cache: $cache, responseFactory: $factory, streamFactory: $factory, schemes: ['exact' => new ExactScheme()]);
+
+    $middleware->process(signedPaymentRequest(), new CountingHandler(new PsrResponse(200, ['PAYMENT-RESPONSE' => 'eyJ4IjoxfQ=='])));
+
+    expect(array_key_first($cache->store))->toMatch('/^[A-Za-z0-9_.]+$/');
+});
+
+it('keeps a replayed response out of shared caches even when its snapshot has no Cache-Control', function (): void {
+    $factory = new Psr17Factory();
+    $middleware = new PaymentResponseCache(cache: new IdempotencyArrayCache(), responseFactory: $factory, streamFactory: $factory, schemes: ['exact' => new ExactScheme()]);
+    $handler = new CountingHandler(new PsrResponse(200, ['PAYMENT-RESPONSE' => 'eyJ4IjoxfQ==']));
+
+    $middleware->process(signedPaymentRequest(), $handler);
+    $replay = $middleware->process(signedPaymentRequest(), $handler);
+
+    expect($handler->calls)->toBe(1)
+        ->and($replay->getHeaderLine('Cache-Control'))->toBe('private');
 });

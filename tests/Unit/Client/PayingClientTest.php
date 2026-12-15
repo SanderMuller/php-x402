@@ -4,42 +4,20 @@ declare(strict_types=1);
 
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
-use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use X402\Client\PayingClient;
+use X402\Client\PrivateKeyWallet;
+use X402\Client\SpendingLimits;
 use X402\Client\Wallet;
+use X402\Exceptions\NoPayableOfferException;
 use X402\Exceptions\X402Exception;
-use X402\Protocol\PaymentRequired;
 use X402\Protocol\PaymentSignature;
 use X402\Protocol\Version;
+use X402\Schemes\Evm\Eip712Hasher;
+use X402\Schemes\Evm\SignatureVerifier;
 use X402\Support\JsonReader;
-
-/**
- * Scripted PSR-18 inner — returns the next response in `$responses` for each
- * `sendRequest()` call. Records each request for post-hoc assertion.
- */
-final class ScriptedHttpClient implements ClientInterface
-{
-    /** @var list<RequestInterface> */
-    public array $sent = [];
-
-    /**
-     * @param  list<ResponseInterface>  $responses
-     */
-    public function __construct(public array $responses) {}
-
-    public function sendRequest(RequestInterface $request): ResponseInterface
-    {
-        $this->sent[] = $request;
-
-        if ($this->responses === []) {
-            throw new RuntimeException('ScriptedHttpClient ran out of responses.');
-        }
-
-        return array_shift($this->responses);
-    }
-}
+use X402\Tests\Fixtures\ScriptedHttpClient;
 
 final readonly class StubWallet implements Wallet
 {
@@ -135,8 +113,7 @@ it('reads the v2 challenge from the PAYMENT-REQUIRED header and resends with PAY
 
     $accepted = $signed->accepted ?? throw new RuntimeException('expected v2 accepted echo');
 
-    expect($accepted)->toBeInstanceOf(PaymentRequired::class)
-        ->and($accepted->amount)->toBe('1000000');
+    expect($accepted->amount)->toBe('1000000');
 });
 
 it('falls back to the body when the v2 header is absent and honors configured V1', function (): void {
@@ -160,7 +137,7 @@ it('falls back to the body when the v2 header is absent and honors configured V1
 });
 
 it('upgrades to v2 wire when client is configured V1 but server returns PAYMENT-REQUIRED header', function (): void {
-    // Regression guard: server wire wins over client config (PayingClient.php:58-65).
+    // Regression guard: server wire wins over client config.
     $challenge = baseChallenge();
     $inner = new ScriptedHttpClient([
         new Response(402, ['PAYMENT-REQUIRED' => v2ChallengeHeader([$challenge])], ''),
@@ -181,8 +158,8 @@ it('upgrades to v2 wire when client is configured V1 but server returns PAYMENT-
 
 it('honors configured V2 when server returns body-only 402 (no PAYMENT-REQUIRED header)', function (): void {
     // Note: no actual "downgrade" — when v2 header absent, code falls back
-    // to $this->version, NOT to v1 specifically. Server-wire-wins only
-    // applies in the upgrade direction (PayingClient.php:58-65).
+    // to the configured version, NOT to v1 specifically. Server-wire-wins
+    // only applies in the upgrade direction.
     $challenge = baseChallenge();
     $body = v1ChallengeBody([['scheme' => $challenge['scheme'], 'network' => $challenge['network'], 'maxAmountRequired' => '1000000', 'asset' => $challenge['asset'], 'payTo' => $challenge['payTo'], 'extra' => $challenge['extra']]]);
     $inner = new ScriptedHttpClient([
@@ -220,7 +197,7 @@ it('accepts the v1 wire maxAmountRequired field', function (): void {
         new Response(402, [], v1ChallengeBody([[
             'scheme' => 'exact',
             'network' => 'eip155:8453',
-            'maxAmountRequired' => '5000000',
+            'maxAmountRequired' => '500000',
             'asset' => '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
             'payTo' => '0x00000000000000000000000000000000000000ff',
             'extra' => ['name' => 'USD Coin', 'version' => '2'],
@@ -234,7 +211,7 @@ it('accepts the v1 wire maxAmountRequired field', function (): void {
     $signed = PaymentSignature::fromHeader($inner->sent[1]->getHeaderLine('X-PAYMENT'));
     $authorization = JsonReader::arrayOrEmpty($signed->payload, 'authorization');
 
-    expect(JsonReader::stringOrNull($authorization, 'value'))->toBe('5000000');
+    expect(JsonReader::stringOrNull($authorization, 'value'))->toBe('500000');
 });
 
 it('accepts the v2 wire amount field', function (): void {
@@ -265,9 +242,10 @@ it('throws X402Exception when EIP-712 domain is unresolvable', function (): void
 it('falls back to NetworkRegistry domain when extra omits name/version on a known network', function (): void {
     // Base Sepolia in registry — extra empty → domain comes from registry (USDC / 2).
     $inner = new ScriptedHttpClient([
-        new Response(402, ['PAYMENT-REQUIRED' => v2ChallengeHeader([
-            baseChallenge(networkOverride: 'eip155:84532', extraOverride: []),
-        ])], ''),
+        new Response(402, ['PAYMENT-REQUIRED' => v2ChallengeHeader([[
+            ...baseChallenge(networkOverride: 'eip155:84532', extraOverride: []),
+            'asset' => '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+        ]])], ''),
         new Response(200, [], ''),
     ]);
     $client = new PayingClient($inner, new StubWallet(), version: Version::V2);
@@ -275,5 +253,62 @@ it('falls back to NetworkRegistry domain when extra omits name/version on a know
     $response = $client->sendRequest(makeRequest());
 
     expect($response->getStatusCode())->toBe(200)
+        ->and($inner->sent)->toHaveCount(2);
+});
+
+it('signs for the right chain when a v1 server names the network by slug', function (): void {
+    $inner = new ScriptedHttpClient([
+        new Response(402, [], v1ChallengeBody([[
+            'scheme' => 'exact',
+            'network' => 'base-sepolia',
+            'maxAmountRequired' => '10000',
+            'asset' => '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+            'payTo' => '0x00000000000000000000000000000000000000ff',
+        ]])),
+        new Response(200),
+    ]);
+    $wallet = new PrivateKeyWallet('0x' . str_repeat('b', 64));
+
+    (new PayingClient($inner, $wallet))->sendRequest(makeRequest());
+
+    $signed = PaymentSignature::fromHeader($inner->sent[1]->getHeaderLine('X-PAYMENT'));
+    $authorization = JsonReader::array($signed->payload, 'authorization');
+    $digest = (new Eip712Hasher())->digest(
+        ['name' => 'USDC', 'version' => '2', 'chainId' => 84532, 'verifyingContract' => '0x036CbD53842c5426634e7929541eC2318f3dCF7e'],
+        [
+            'from' => JsonReader::string($authorization, 'from'),
+            'to' => JsonReader::string($authorization, 'to'),
+            'value' => JsonReader::string($authorization, 'value'),
+            'validAfter' => JsonReader::int($authorization, 'validAfter'),
+            'validBefore' => JsonReader::int($authorization, 'validBefore'),
+            'nonce' => JsonReader::string($authorization, 'nonce'),
+        ],
+    );
+
+    // The wire keeps the server's own network name; only the domain uses the chain id.
+    expect($signed->network)->toBe('base-sepolia')
+        ->and(strtolower((new SignatureVerifier())->recover($digest, JsonReader::string($signed->payload, 'signature'))))
+        ->toBe(strtolower($wallet->address()));
+});
+
+it('does not pay more than $1 unless the limit is raised', function (): void {
+    $challenge = fn (): Response => new Response(402, ['PAYMENT-REQUIRED' => v2ChallengeHeader([[...baseChallenge(), 'amount' => '1000001']])]);
+    $refused = new ScriptedHttpClient([$challenge()]);
+    $allowed = new ScriptedHttpClient([$challenge(), new Response(200)]);
+
+    expect(fn (): ResponseInterface => (new PayingClient($refused, new StubWallet()))->sendRequest(makeRequest()))
+        ->toThrow(NoPayableOfferException::class, 'The amount 1000001 is above the maximum of 1000000.')
+        // Nothing was sent after the 402.
+        ->and($refused->sent)->toHaveCount(1)
+        ->and((new PayingClient($allowed, new StubWallet(), limits: new SpendingLimits(maxUsd: '2')))->sendRequest(makeRequest())->getStatusCode())->toBe(200);
+});
+
+it('pays once, and returns the 402 of a server that asks again', function (): void {
+    $challenge = new Response(402, ['PAYMENT-REQUIRED' => v2ChallengeHeader([baseChallenge()])]);
+    $inner = new ScriptedHttpClient([$challenge, $challenge, new Response(200)]);
+
+    $response = (new PayingClient($inner, new StubWallet()))->sendRequest(makeRequest());
+
+    expect($response->getStatusCode())->toBe(402)
         ->and($inner->sent)->toHaveCount(2);
 });

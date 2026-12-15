@@ -20,7 +20,7 @@ use X402\Protocol\Version;
  * ```php
  * new PaymentResponseCacheOptions(
  *     ttl: 7200,
- *     prefix: 'app:idem:',
+ *     prefix: 'app_idem_',
  *     responseHeadersAllowList: [...PaymentResponseCache::DEFAULT_RESPONSE_HEADER_ALLOWLIST, 'X-Request-Id'],
  * );
  * ```
@@ -32,9 +32,9 @@ final readonly class PaymentResponseCacheOptions
      * @param  Closure(ServerRequestInterface): string|ResourceResolver|null  $resourceResolver  Optional. Resolves a request to the cache-identity string mixed into the response-cache key alongside HTTP method. Default = `$request->getUri()->getPath()` (matches `PaymentEnforcer`'s default; a paid retry on the same URI hits the cache). Pass a custom resolver only when you want pricing-equivalent URIs to also share cached responses — see `PaymentResponseCache` constructor docs for the trade-offs.
      */
     public function __construct(
-        public Version $version = Version::V1,
+        public Version $version = Version::V2,
         public int $ttl = 3600,
-        public string $prefix = 'x402:idem:',
+        public string $prefix = IdempotencyKeyBuilder::DEFAULT_PREFIX,
         public ?LoggerInterface $logger = null,
         public array $responseHeadersAllowList = PaymentResponseCache::DEFAULT_RESPONSE_HEADER_ALLOWLIST,
         public Closure|ResourceResolver|null $resourceResolver = null,

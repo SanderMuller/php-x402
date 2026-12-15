@@ -9,8 +9,10 @@ use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use X402\Exceptions\FacilitatorException;
 use X402\Facilitator\CoinbaseFacilitator;
+use X402\Facilitator\SettleResult;
 use X402\Protocol\PaymentRequired;
 use X402\Protocol\PaymentSignature;
+use X402\Tests\Fixtures\ScriptedHttpClient;
 
 final class FakeHttpClient implements ClientInterface
 {
@@ -215,3 +217,63 @@ it('builds via CoinbaseFacilitator::default() with a single combined factory', f
         ->and($client->sent[0]->getHeaderLine('Authorization'))->toBe('Bearer secret-token')
         ->and((string) $client->sent[0]->getUri())->toContain('x402.org/facilitator/verify');
 });
+
+it('throws FacilitatorException when the JSON body is not an object', function (string $json): void {
+    [$facilitator] = makeFacilitator(new Response(200, [], $json));
+
+    $facilitator->verify(makeSignature(), makeChallenge());
+})->with(['"text"', '5', 'null', 'true'])->throws(FacilitatorException::class, 'not a JSON object');
+
+/**
+ * @param  list<Response>  $answers
+ */
+function settleWith(array $answers): SettleResult
+{
+    $factory = new Psr17Factory();
+    $client = new ScriptedHttpClient($answers);
+    $result = CoinbaseFacilitator::default($client, $factory)->settle(makeSignature(), makeChallenge());
+
+    expect($client->responses)->toBe([]);
+
+    return $result;
+}
+
+it('asks again once when the settlement is pending, whatever the HTTP status', function (int $status): void {
+    $pending = new Response($status, [], '{"success":false,"errorReason":"settlement_pending","transaction":"0xabc","network":"eip155:8453"}');
+    $settled = new Response(200, [], '{"success":true,"transaction":"0xabc","network":"eip155:8453"}');
+
+    $result = settleWith([$pending, $settled]);
+
+    expect($result->success)->toBeTrue()
+        ->and($result->transaction)->toBe('0xabc');
+})->with([[200], [402], [500], [504]]);
+
+it('stays pending when the second answer does not end the settlement', function (Response $second): void {
+    $result = settleWith([
+        new Response(200, [], '{"success":false,"errorReason":"settlement_pending","transaction":"0xabc","network":"eip155:8453","payer":"0xf"}'),
+        $second,
+    ]);
+
+    expect($result->isPending())->toBeTrue()
+        ->and($result->transaction)->toBe('0xabc')
+        ->and($result->payer)->toBe('0xf')
+        ->and($result->errorReason)->toBe('settlement_pending');
+})->with([
+    'still pending' => [new Response(200, [], '{"success":false,"errorReason":"settlement_pending","transaction":"0xabc"}')],
+    'other failure' => [new Response(200, [], '{"success":false,"errorReason":"invalid_exact_evm_nonce_already_used","transaction":""}')],
+    'server error' => [new Response(503, [], 'busy')],
+]);
+
+it('reports the failure when the second answer says the same transaction failed', function (): void {
+    $result = settleWith([
+        new Response(200, [], '{"success":false,"errorReason":"settlement_pending","transaction":"0xabc"}'),
+        new Response(200, [], '{"success":false,"errorReason":"transaction_failed","transaction":"0xabc"}'),
+    ]);
+
+    expect($result->isPending())->toBeFalse()
+        ->and($result->errorReason)->toBe('transaction_failed');
+});
+
+it('throws when settlement_pending names no transaction', function (): void {
+    settleWith([new Response(200, [], '{"success":false,"errorReason":"settlement_pending","transaction":""}')]);
+})->throws(FacilitatorException::class, 'without a transaction');

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace X402\Schemes\Evm;
 
 use Elliptic\EC;
+use X402\Support\Hex;
 
 /**
  * Client-side signer for Permit2 `permitWitnessTransferFrom`.
@@ -45,7 +46,7 @@ final readonly class Permit2Signer
         );
 
         $digestHex = str_starts_with($digest, '0x') ? substr($digest, 2) : $digest;
-        $key = str_starts_with($privateKey, '0x') ? substr($privateKey, 2) : $privateKey;
+        $key = Hex::privateKey($privateKey);
 
         $ec = new EC('secp256k1');
         $signingKey = $ec->keyFromPrivate($key, 'hex');

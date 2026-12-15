@@ -72,7 +72,7 @@ final class PriceParser
         // hex / oct prefixes, whitespace — all of which `is_numeric()`
         // would accept, and all of which are config typos in the
         // protocol-amount context.
-        if (preg_match('/^-?\d+(\.\d+)?$/', $human) !== 1) {
+        if (preg_match('/^-?\d+(\.\d+)?$/D', $human) !== 1) {
             throw new InvalidArgumentException(sprintf('Amount must be a base-10 decimal (^-?\\d+(\\.\\d+)?$), got "%s".', $human));
         }
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace X402\Protocol;
 
 use JsonException;
+use stdClass;
 use X402\Errors\ErrorReason;
 use X402\Exceptions\InvalidPaymentException;
 use X402\Support\JsonReader;
@@ -16,11 +17,13 @@ use X402\Support\JsonReader;
  *   { x402Version: 1, scheme, network, payload }
  *
  * v2 wire (`PAYMENT-SIGNATURE` header, base64-JSON):
- *   { x402Version: 2, scheme, network, payload, accepted: PaymentRequirements }
+ *   { x402Version: 2, payload, accepted: PaymentRequirements }
  *
  * v2 added the `accepted` field — clients echo back the chosen
  * requirement so servers can disambiguate when multiple `accepts[]`
- * entries were offered (spec v2 §5.2).
+ * entries were offered (spec v2 §5.2). `scheme` and `network` live
+ * inside it. `toArrayV2()` also repeats them at the top level, because
+ * php-x402 servers before 0.9.0 reject a payment without them there.
  */
 final readonly class PaymentSignature
 {
@@ -28,6 +31,7 @@ final readonly class PaymentSignature
      * @param  array<string, mixed>  $payload  Scheme-specific signed payload (e.g. EIP-3009 authorization).
      * @param  PaymentRequired|null  $accepted  v2 echo of the chosen PaymentRequirements; null on v1.
      * @param  array<string, mixed>|null  $extensions  v2 extension payloads echoed back from the challenge. Spec v2 §5.2: client may append, never delete.
+     * @param  stdClass|null  $acceptedAsSent  Client side: the offer exactly as the server sent it, including fields this package does not know. Servers may compare it field by field, so `toArrayV2()` prefers it over `$accepted`.
      */
     public function __construct(
         public string $scheme,
@@ -36,6 +40,7 @@ final readonly class PaymentSignature
         public int $x402Version = 1,
         public ?PaymentRequired $accepted = null,
         public ?array $extensions = null,
+        public ?stdClass $acceptedAsSent = null,
     ) {}
 
     /**
@@ -91,7 +96,6 @@ final readonly class PaymentSignature
         }
 
         try {
-            /** @var array<string, mixed> $data */
             $data = json_decode($decoded, true, flags: JSON_THROW_ON_ERROR);
         } catch (JsonException $jsonException) {
             throw new InvalidPaymentException(
@@ -101,6 +105,14 @@ final readonly class PaymentSignature
             );
         }
 
+        if (! is_array($data)) {
+            throw InvalidPaymentException::with(
+                ErrorReason::InvalidPayload,
+                'Payment signature header is not a JSON object.',
+            );
+        }
+
+        /** @var array<string, mixed> $data */
         return self::fromArray($data);
     }
 
@@ -135,6 +147,12 @@ final readonly class PaymentSignature
         if (isset($data['extensions']) && is_array($data['extensions'])) {
             /** @var array<string, mixed> $extensions */
             $extensions = $data['extensions'];
+        }
+
+        // v2 defines `scheme` and `network` only inside `accepted`. Top-level
+        // copies (php-x402 clients send them) are a fallback.
+        if ($version === 2 && $accepted instanceof PaymentRequired) {
+            $data = [...$data, 'scheme' => $accepted->scheme, 'network' => $accepted->network];
         }
 
         return new self(
@@ -177,7 +195,7 @@ final readonly class PaymentSignature
         ];
 
         if ($this->accepted instanceof PaymentRequired) {
-            $out['accepted'] = $this->accepted->toArrayV2();
+            $out['accepted'] = $this->acceptedAsSent ?? $this->accepted->toArrayV2();
         }
 
         if ($this->extensions !== null && $this->extensions !== []) {

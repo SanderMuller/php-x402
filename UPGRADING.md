@@ -1,5 +1,142 @@
 # Upgrading
 
+## From 0.8.x to 0.9.0
+
+### PHP 8.4 is the minimum
+
+0.8.x runs on PHP 8.2 or later. Upgrade PHP before you raise the constraint.
+
+### The buyer is charged after your handler succeeds
+
+`PaymentEnforcer` used to settle the payment and then run your handler. It now verifies the payment, runs your handler, and settles after that. A handler that throws, or that answers with a status of 400 or higher, no longer costs the buyer money.
+
+- **The `x402.settle` request attribute is gone.** The receipt does not exist yet when your handler runs. Read who pays from the new `x402.verify` attribute. Read the transaction from the `PAYMENT-RESPONSE` header of the response, or from `SettleSucceeded` in `DispatchingFacilitator`.
+- **Your handler runs before the buyer has paid.** The settlement can still fail, and the buyer then gets a 402 instead of the content. Move work that cannot be undone to `SettleSucceeded`.
+- **Your handler can run again** when the buyer sends an unfinished payment a second time.
+- **The payment must outlive your handler.** If the handler is slow, raise `maxTimeoutSeconds` of the offer.
+- Redirects are charged. Pass `shouldSettle` to change which answers are.
+
+```php
+// 0.8.x
+$payer = $request->getAttribute('x402.settle')->payer;
+```
+
+```php
+// 0.9.0
+$payer = $request->getAttribute('x402.verify')->payer;
+```
+
+### The server classes default to protocol v2
+
+The `version` argument now defaults to `Version::V2` on:
+
+- `PaymentEnforcer` (constructor and `forTesting()`)
+- `CoinbaseFacilitator` (constructor and `default()`)
+- `PaymentResponseCacheOptions`
+
+If you pass `version` to every one of these that you use, nothing changes. If you pass it to some of them, pass the same value to all: a v1 enforcer with a v2 facilitator client cannot settle a payment.
+
+On v2, the HTTP exchange looks like this:
+
+| | v1 | v2 |
+|---|---|---|
+| Challenge | JSON body | `PAYMENT-REQUIRED` header, empty body |
+| Payment | `X-PAYMENT` | `PAYMENT-SIGNATURE` |
+| Receipt | `X-PAYMENT-RESPONSE` | `PAYMENT-RESPONSE` |
+
+A v2 server ignores `X-PAYMENT` and answers 402. `PayingClient` needs no change: it follows the version the server uses.
+
+v2 uses CAIP-2 network names. `PaymentEnforcer` translates the v1 names that `NetworkRegistry` knows, so an offer with `base-sepolia` goes out as `eip155:84532`. Use the CAIP-2 name for every other network. Listeners and payment history then get the CAIP-2 name too: update code that looks for `base-sepolia`.
+
+To stay on v1, set the version everywhere, and use the v1 network name in your offers. v1 facilitators do not accept `eip155:` identifiers:
+
+```php
+// 0.9.0, staying on v1
+new PaymentRequired(network: 'base-sepolia', /* ... */);
+new PaymentEnforcer(/* ... */ version: Version::V1);
+CoinbaseFacilitator::default($http, $psr17, version: Version::V1);
+new PaymentResponseCacheOptions(version: Version::V1);
+```
+
+### Offers now include the fields the spec requires
+
+`PaymentEnforcer` fills these in when you leave them out. Values you set are kept.
+
+- `extra.name` and `extra.version` on `exact` offers, for USDC on the networks in `NetworkRegistry`.
+- `resource` (the request URL) and `description` (empty) on v1 offers.
+
+Update tests that compare a whole challenge.
+
+### `validAfter` and `validBefore` are strings
+
+This applies to the payment `PayingClient` sends and to the `authorization` that `AuthorizationSigner::sign()` returns. Code that reads them must accept a decimal string. `JsonReader::int()` and `Eip712Hasher::digest()` accept both forms.
+
+### Signers refuse a private key that is not 32 bytes
+
+`AuthorizationSigner`, `Permit2Signer` and `UptoSigner` throw `InvalidArgumentException`, as `PrivateKeyWallet` already did.
+
+### `PayingClient` has spending limits
+
+By default it pays at most $1 per payment, and only in the USDC contracts of `NetworkRegistry`. It picks the first offer within the limits that it can sign, instead of always the first offer. If there is none, it throws `NoPayableOfferException` (an `X402Exception`) before signing.
+
+```php
+// 0.8.x: paid any amount in any token
+new PayingClient($http, $wallet);
+```
+
+```php
+// 0.9.0: raise the maximum, and list every other token you pay with
+new PayingClient($http, $wallet, limits: new SpendingLimits(
+    maxUsd: '5',
+    tokens: ['eip155:8453' => ['0xToken' => '5000000']],
+));
+```
+
+`SpendingLimits::none()` removes all limits.
+
+### Offers are matched more precisely
+
+- `PaymentEnforcer` looks up the price of an encoded path such as `/%70remium` by its decoded form first. Before, that path was free, or got the price of a broader pattern.
+- With several offers on one network, a v2 payment is checked against the offer in its `accepted` field. Before, it was always the first one.
+
+### Pending settlements get a 202
+
+When the facilitator answers `settlement_pending`, `CoinbaseFacilitator::settle()` asks once more and then returns a result with `isPending() === true`. `PaymentEnforcer` answers 202 with the transaction instead of 402. `DispatchingFacilitator` emits `SettlePending` instead of `SettleFailed`, and `PaymentRowBuilder` sets `transaction` on that pending row.
+
+### Let buyers finish a payment
+
+Pass the new `pendingPayments` store, so a buyer can send the same payment again after a pending settlement, a facilitator error or an error in your handler. Without it, the second attempt still gets a 400.
+
+```php
+new PaymentEnforcer(
+    // ...
+    pendingPayments: new Psr16PendingPaymentStore($psr16Cache),
+);
+```
+
+One payment can then have several outcomes in `DispatchingFacilitator`. If you store them, find the existing row by `nonce` first. See the docblock of `PaymentRowBuilder`.
+
+### HEAD requests are never charged
+
+`PaymentEnforcer` answers HEAD on a priced resource with 402, even when the request carries a payment. The payment stays unused, so the client can send it with a GET.
+
+### Paid responses get `Cache-Control: private`
+
+`PaymentEnforcer` and `PaymentResponseCache` add it when the response has no `Cache-Control`. If your handler sets its own, check that it does not let shared caches store paid content.
+
+### Cache keys no longer use characters PSR-16 reserves
+
+| | 0.8.x | 0.9.0 |
+|---|---|---|
+| `PaymentResponseCacheOptions::$prefix` and `IdempotencyKeyBuilder::DEFAULT_PREFIX` | `x402:idem:` | `x402_idem_` |
+| `Psr16NonceStore` | `x402:nonce:<network>:<from>:<nonce>` | `x402_nonce_<hash>` |
+
+Entries written by 0.8.x are not found after the upgrade. A buyer who retries a payment made just before the deploy gets a 402 instead of the cached response, and can pay a second time.
+
+If you stay on v1, pass `prefix: 'x402:idem:'` to `PaymentResponseCacheOptions` until the old entries expire (one hour by default). If you move to v2, that does not help, because a v2 server ignores the `X-PAYMENT` header. Deploy when few payments come in.
+
+`CallbackNonceStore` keys are unchanged.
+
 ## From 0.7.x to 0.8.0
 
 ### KMS-backed wallets now ship in core — `X402\Client\KmsWallet` + `AwsKmsWallet`

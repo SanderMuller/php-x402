@@ -8,6 +8,7 @@ use Elliptic\EC;
 use InvalidArgumentException;
 use kornrunner\Keccak;
 use X402\Schemes\Evm\SignatureExporter;
+use X402\Support\Hex;
 
 /**
  * Reference Wallet implementation that signs in-process with a raw private
@@ -22,14 +23,8 @@ final readonly class PrivateKeyWallet implements Wallet
 
     public function __construct(string $privateKey)
     {
-        $hex = str_starts_with($privateKey, '0x') ? substr($privateKey, 2) : $privateKey;
-
-        if (\strlen($hex) !== 64 || ! ctype_xdigit($hex)) {
-            throw new InvalidArgumentException('Private key must be 32 bytes hex.');
-        }
-
-        $this->privateKeyHex = $hex;
-        $this->address = $this->deriveAddress($hex);
+        $this->privateKeyHex = Hex::privateKey($privateKey);
+        $this->address = $this->deriveAddress($this->privateKeyHex);
     }
 
     public function address(): string

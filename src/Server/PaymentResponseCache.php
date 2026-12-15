@@ -28,13 +28,13 @@ use X402\Support\JsonReader;
  *
  * Failure mode without this middleware:
  *   1. Client signs an EIP-3009 authorization, sends the request.
- *   2. PaymentEnforcer claims the nonce, settles via the facilitator,
- *      hands off to the inner handler, attaches PAYMENT-RESPONSE.
+ *   2. PaymentEnforcer claims the nonce, runs the inner handler, settles
+ *      via the facilitator, attaches PAYMENT-RESPONSE.
  *   3. The client's connection drops between settle-success and
  *      response-received. The user paid; they got nothing.
  *   4. Client retries with the same signed authorization.
  *   5. PaymentEnforcer's NonceStore rejects the duplicate (replay
- *      guard does its job), returns 402. Client is now confused
+ *      guard does its job), returns 400. Client is now confused
  *      and out the money.
  *
  * Fix: install this middleware **before** `PaymentEnforcer` in the
@@ -56,13 +56,13 @@ final readonly class PaymentResponseCache implements MiddlewareInterface
     /**
      * Default response headers retained in the cached snapshot. Anything
      * not on this list — most importantly `Set-Cookie` and `Authorization`
-     * — is dropped so a stolen `X-PAYMENT` header replayed against this
+     * — is dropped so a stolen payment header replayed against this
      * cache cannot leak the original buyer's session cookies / bearer
      * tokens to the replayer.
      *
      * Header names are compared case-insensitively.
      */
-    public const DEFAULT_RESPONSE_HEADER_ALLOWLIST = [
+    public const array DEFAULT_RESPONSE_HEADER_ALLOWLIST = [
         // Representation-invariant body-shape headers.
         'Content-Type',
         'Content-Language',
@@ -92,7 +92,7 @@ final readonly class PaymentResponseCache implements MiddlewareInterface
      * The allow-list does not include them either; the two layers are
      * belt-and-suspenders.
      */
-    private const VARIANT_HEADERS = [
+    private const array VARIANT_HEADERS = [
         'content-encoding',
         'content-range',
         'accept-ranges',
@@ -102,10 +102,10 @@ final readonly class PaymentResponseCache implements MiddlewareInterface
     /**
      * Headers that are NEVER stored in the snapshot regardless of the
      * configured allow-list. These carry user-tied state that, if
-     * replayed against another viewer of the same `X-PAYMENT` header,
+     * replayed against another viewer of the same payment header,
      * hands them a session under the original buyer's identity.
      */
-    private const HARD_BLOCKED_HEADERS = [
+    private const array HARD_BLOCKED_HEADERS = [
         'set-cookie',
         'authorization',
         'proxy-authorization',
@@ -179,7 +179,7 @@ final readonly class PaymentResponseCache implements MiddlewareInterface
      * this attribute to skip a redundant `PaymentSignature::fromHeader`
      * parse on cache misses.
      */
-    public const PARSED_SIGNATURE_ATTR = 'x402.parsed-signature';
+    public const string PARSED_SIGNATURE_ATTR = 'x402.parsed-signature';
 
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
@@ -375,12 +375,8 @@ final readonly class PaymentResponseCache implements MiddlewareInterface
         // genuinely needs a fresh enforcer pass to learn the
         // settled / rejected / cancelled outcome.
         //
-        // Side effect: a buyer whose connection drops before the
-        // 202 lands CANNOT recover the tracker by retrying the same
-        // X-PAYMENT — replay-guard burns the nonce on first sight.
-        // Hosts that care about this gap surface a poll endpoint on
-        // (network, nonce). Tradeoff documented in
-        // `internal/specs/spec-inbound-webhook.md` (peer Q4).
+        // Without a `pendingPayments` store, or without a known
+        // transaction, that retry is refused as a replay.
         if ($status === 202 && $this->receiptIsPending($response)) {
             return false;
         }
@@ -480,6 +476,11 @@ final readonly class PaymentResponseCache implements MiddlewareInterface
         }
 
         $body = JsonReader::stringOrNull($stringKeyed, 'body') ?? '';
+
+        // The host's allow-list may have dropped the header.
+        if (! $response->hasHeader('Cache-Control')) {
+            $response = $response->withHeader('Cache-Control', 'private');
+        }
 
         return $response->withBody($this->streamFactory->createStream($body));
     }

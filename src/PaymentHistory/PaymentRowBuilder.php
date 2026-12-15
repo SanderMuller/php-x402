@@ -24,7 +24,7 @@ use X402\Protocol\PaymentRequired;
  *     amount         string   atomic units; settled / pending rows prefer SettleResult->amount, fall back to challenge
  *     asset          string   $challenge->asset
  *     network        string   settled / pending rows prefer SettleResult->network, fall back to challenge
- *     transaction    ?string  null on rejected and pending; null on settled when SettleResult->transaction === ''
+ *     transaction    ?string  null on rejected; null on settled / pending when SettleResult->transaction === ''
  *     nonce          ?string  EIP-3009 nonce or scheme-specific equivalent
  *     tracker        ?string  facilitator-issued correlation id; populated on pending rows, null otherwise
  *     reason         ?string  null on settled and pending; truncated to $reasonMaxLength on rejected
@@ -32,20 +32,16 @@ use X402\Protocol\PaymentRequired;
  *     meta           array    $context verbatim
  *     settled_at     ?DateTimeImmutable  null on rejected and pending; $now on settled
  *
- * Adopters using Eloquent feed the array straight into
- * `Payment::query()->updateOrCreate(['transaction' => ...], $row)`.
- * Doctrine / PDO callers map the keys to their column names.
+ * **One row per nonce.** A buyer can send an unfinished payment again, so
+ * one payment can have several outcomes: an error and then a settlement,
+ * or pending and then settled. Find the row by `nonce` before you insert.
+ * An upsert keyed on `transaction` misses the earlier row, which has none,
+ * and then breaks a unique index on `nonce` after the buyer was charged.
+ * Never replace a settled row.
  *
- * **Pending-row caveat.** `'pending'` rows carry `transaction => null`
- * — the on-chain hash isn't known yet. Keying `updateOrCreate` on
- * `transaction` would alias every unresolved pending payment to the
- * same null slot and silently overwrite earlier rows. Pending rows
- * MUST be keyed on a discriminating column instead — `nonce` or
- * `tracker` (both unique per authorization). When the inbound
- * webhook resolves the row, the adapter rewrites
- * `status / transaction / settled_at` on the existing pending row
- * keyed by `nonce` (or `tracker`); only after that point does
- * `transaction` become a usable upsert key.
+ * **Pending rows.** `transaction` is null until the hash is known. A later
+ * rejected outcome must not overwrite a pending row unless
+ * `SettleResult::concludes()` is true: the buyer may have been charged.
  *
  * **Resource source.** The row's `resource` column is `$outcome->resource`
  * verbatim — `DispatchingFacilitator` already formatted it via the
@@ -68,20 +64,19 @@ use X402\Protocol\PaymentRequired;
  */
 final readonly class PaymentRowBuilder
 {
-    public const STATUS_SETTLED = 'settled';
+    public const string STATUS_SETTLED = 'settled';
 
-    public const STATUS_REJECTED = 'rejected';
+    public const string STATUS_REJECTED = 'rejected';
 
     /**
      * Async-settlement in flight. The buyer signed the authorization
      * but the on-chain transfer has not yet confirmed. Rows in this
-     * state carry a non-null `tracker`, null `transaction`, and null
-     * `settled_at` until the inbound webhook resolves them to
-     * 'settled' / 'rejected'.
+     * state have a `tracker` and no `settled_at`. They have a
+     * `transaction` only when the facilitator already sent it.
      */
-    public const STATUS_PENDING = 'pending';
+    public const string STATUS_PENDING = 'pending';
 
-    public const DEFAULT_REASON_MAX_LENGTH = 255;
+    public const int DEFAULT_REASON_MAX_LENGTH = 255;
 
     /**
      * @param  array<string, mixed>  $context
@@ -155,11 +150,6 @@ final readonly class PaymentRowBuilder
     }
 
     /**
-     * Mirrors `settledRow()` for an async-settlement in flight: status
-     * = 'pending', no transaction hash yet, `tracker` populated from the
-     * facilitator-issued SettleResult, `settled_at` null until the
-     * inbound webhook resolves the row.
-     *
      * @param  array<string, mixed>  $context
      * @return array<string, mixed>
      */
@@ -179,7 +169,7 @@ final readonly class PaymentRowBuilder
             'amount' => $settle->amount ?? $challenge->amount,
             'asset' => $challenge->asset,
             'network' => $settle->network !== '' ? $settle->network : $challenge->network,
-            'transaction' => null,
+            'transaction' => $settle->transaction !== '' ? $settle->transaction : null,
             'nonce' => $nonce,
             'tracker' => $settle->tracker,
             'reason' => null,

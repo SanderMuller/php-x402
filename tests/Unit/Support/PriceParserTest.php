@@ -81,3 +81,7 @@ it('rejects leading-plus sign (strict regex, not is_numeric)', function (): void
 it('rejects whitespace-padded input', function (): void {
     PriceParser::toAtomic(' 1.5 ', 6);
 })->throws(InvalidArgumentException::class, 'base-10 decimal');
+
+it('rejects a trailing newline, which would multiply the amount', function (): void {
+    PriceParser::toAtomic("1\n", 6);
+})->throws(InvalidArgumentException::class, 'base-10 decimal');

@@ -11,7 +11,7 @@ use InvalidArgumentException;
  *
  * Two consumers share this:
  *
- *   - `PaymentResponseCache` (PSR-15) — passes the raw `X-PAYMENT` header
+ *   - `PaymentResponseCache` (PSR-15) — passes the raw payment header
  *     line as `bindingBytes`, plus `[$method, $resolvedResource]` as
  *     `scope` so paid responses don't replay across routes.
  *   - `laravel-x402-mcp` (JSON-RPC) — passes the EIP-3009 `signature`
@@ -43,14 +43,15 @@ use InvalidArgumentException;
  *     canonical-JSON for `tools/call` argument bags) so client-side
  *     re-serialisation can't split keys across cache entries.
  *   - **Set an explicit transport-namespaced `prefix`** in your
- *     adapter wiring (e.g. `x402:idem:mcp:`, `x402:idem:http:`) so
+ *     adapter wiring (e.g. `x402_idem_mcp_`, `x402_idem_http_`) so
  *     PSR-15 and JSON-RPC consumers sharing one Redis store cannot
- *     collide. The `DEFAULT_PREFIX` is `x402:idem:` — fine for
+ *     collide. The `DEFAULT_PREFIX` is `x402_idem_` — fine for
  *     single-transport deployments, recipe for footgun in mixed.
+ *     Avoid `{}()/\@:` — PSR-16 reserves them, and strict stores throw.
  */
 final readonly class IdempotencyKeyBuilder
 {
-    public const DEFAULT_PREFIX = 'x402:idem:';
+    public const string DEFAULT_PREFIX = 'x402_idem_';
 
     /**
      * Build a cache key for a paid response.
@@ -59,8 +60,8 @@ final readonly class IdempotencyKeyBuilder
      * @param  string  $from             Authorization `from` address (lowercased internally).
      * @param  string  $nonce            Authorization nonce (lowercased internally).
      * @param  string  $bindingBytes     Bytes only the private-key holder can produce — raw header line for PSR-15, EIP-3009 signature field for JSON-RPC. MUST be non-empty.
-     * @param  list<string>  $scope      Transport-specific scope strings mixed into the hash. `[]` for PSR-15. `[method, challengeResource]` for JSON-RPC.
-     * @param  string  $prefix           Cache-key prefix. Defaults to `x402:idem:`.
+     * @param  list<string>  $scope      Transport-specific scope strings mixed into the hash. `[method, resource]` for PSR-15 and JSON-RPC. Without it, a paid response replays on other routes.
+     * @param  string  $prefix           Cache-key prefix. Defaults to `x402_idem_`.
      */
     public static function build(
         string $network,

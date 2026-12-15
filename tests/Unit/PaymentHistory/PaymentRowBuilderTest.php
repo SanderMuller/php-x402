@@ -177,7 +177,7 @@ it('truncates reason to default 255 chars (silent fund-loss guard for *Error kin
     $reason = $row['reason'];
     expect($reason)->toBeString();
     /** @var string $reason */
-    expect(mb_strlen($reason))->toBe(255)
+    expect($reason)->toHaveLength(255)
         ->and($reason)->toStartWith('verify-error: RuntimeException: ');
 });
 
@@ -195,7 +195,7 @@ it('honours a custom reasonMaxLength when adopters override the schema cap', fun
     $reason = $row['reason'];
     expect($reason)->toBeString();
     /** @var string $reason */
-    expect(mb_strlen($reason))->toBe(50);
+    expect($reason)->toHaveLength(50);
 });
 
 it('does not truncate when reasonMaxLength is 0 (unlimited)', function (): void {
@@ -522,4 +522,18 @@ it('writes null reason when outcome.reason is empty string after truncation', fu
     $row = PaymentRowBuilder::fromOutcome($outcome);
 
     expect($row['reason'])->toBeNull();
+});
+
+it('names the transaction on a pending row when it is already sent', function (): void {
+    $row = PaymentRowBuilder::fromOutcome(new PaymentOutcome(
+        kind: PaymentOutcomeKind::SettlePending,
+        signature: new PaymentSignature('exact', 'eip155:8453', []),
+        challenge: new PaymentRequired('exact', 'eip155:8453', '10000', '0xasset', '0xreceiver'),
+        resource: '/premium',
+        settle: SettleResult::pending('0xabc', 'eip155:8453', '0xpayer', '0xabc'),
+    ));
+
+    expect($row['status'])->toBe('pending')
+        ->and($row['transaction'])->toBe('0xabc')
+        ->and($row['settled_at'])->toBeNull();
 });

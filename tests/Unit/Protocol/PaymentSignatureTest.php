@@ -120,3 +120,39 @@ it('fromArray hydrates the v2 accepted echo when present', function (): void {
 it('fromArray rejects envelopes missing required fields with the same error path as fromHeader', function (): void {
     PaymentSignature::fromArray(['scheme' => 'exact']);
 })->throws(InvalidPaymentException::class, 'missing required field "network"');
+
+it('fromArray reads scheme and network from accepted when a v2 envelope has no top-level ones', function (): void {
+    $signature = PaymentSignature::fromArray([
+        'x402Version' => 2,
+        'accepted' => ['scheme' => 'exact', 'network' => 'eip155:8453', 'amount' => '10000', 'asset' => '0xasset', 'payTo' => '0xreceiver'],
+        'payload' => ['signature' => '0xdead'],
+    ]);
+
+    expect($signature->scheme)->toBe('exact')
+        ->and($signature->network)->toBe('eip155:8453');
+});
+
+it('fromArray does not read accepted on a v1 envelope', function (): void {
+    PaymentSignature::fromArray([
+        'x402Version' => 1,
+        'accepted' => ['scheme' => 'exact', 'network' => 'eip155:8453', 'amount' => '10000', 'asset' => '0xasset', 'payTo' => '0xreceiver'],
+        'payload' => ['signature' => '0xdead'],
+    ]);
+})->throws(InvalidPaymentException::class, 'missing required field "scheme"');
+
+it('fromArray prefers accepted over top-level copies on a v2 envelope', function (): void {
+    $signature = PaymentSignature::fromArray([
+        'x402Version' => 2,
+        'scheme' => 'upto',
+        'network' => 'eip155:1',
+        'accepted' => ['scheme' => 'exact', 'network' => 'eip155:8453', 'amount' => '10000', 'asset' => '0xasset', 'payTo' => '0xreceiver'],
+        'payload' => ['signature' => '0xdead'],
+    ]);
+
+    expect($signature->scheme)->toBe('exact')
+        ->and($signature->network)->toBe('eip155:8453');
+});
+
+it('rejects a header whose JSON is not an object', function (string $json): void {
+    PaymentSignature::fromHeader(base64_encode($json));
+})->with(['"text"', '5', 'null', 'true', 'false'])->throws(InvalidPaymentException::class, 'not a JSON object');

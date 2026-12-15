@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace X402\Facilitator;
 
 use InvalidArgumentException;
+use X402\Errors\ErrorReason;
 
 /**
  * Settlement receipt from the facilitator.
  *
  * Spec v2 §5.3.2 fields: `success` (bool, required), `transaction` (string,
- * required, empty on failure), `network` (string, required), `payer`
+ * required, empty when none was sent), `network` (string, required), `payer`
  * (optional), `amount` (optional — actual settled atomic units, used by
  * the `upto` scheme), `errorReason` (optional).
  *
@@ -43,6 +44,8 @@ final readonly class SettleResult
          * Facilitator-issued correlation id surfaced for async settlement.
          * Non-null + non-empty on pending receipts; null otherwise. The
          * webhook consumer matches inbound deliveries against this value.
+         * Equals `transaction` when the facilitator reported
+         * `settlement_pending`, which has no correlation id.
          */
         public ?string $tracker = null,
     ) {
@@ -58,9 +61,11 @@ final readonly class SettleResult
      * Factory for an in-flight (async) settlement receipt. The buyer has
      * a signed authorization but the on-chain transfer has not confirmed
      * — the host MUST NOT deliver the wrapped response until a settlement
-     * webhook resolves the tracker.
+     * webhook or a repeated `settle()` confirms it.
+     *
+     * @param  string  $transaction  Set it when the transaction is already sent but not confirmed (spec v2 §9, `settlement_pending`). `PaymentEnforcer` can then finish the payment when the buyer sends it again.
      */
-    public static function pending(string $tracker, string $network, string $payer = ''): self
+    public static function pending(string $tracker, string $network, string $payer = '', string $transaction = ''): self
     {
         if ($tracker === '') {
             throw new InvalidArgumentException('SettleResult::pending() requires a non-empty tracker.');
@@ -68,9 +73,10 @@ final readonly class SettleResult
 
         return new self(
             success: false,
-            transaction: '',
+            transaction: $transaction,
             network: $network,
             payer: $payer,
+            errorReason: $transaction === '' ? null : ErrorReason::SettlementPending->value,
             tracker: $tracker,
         );
     }
@@ -78,5 +84,24 @@ final readonly class SettleResult
     public function isPending(): bool
     {
         return ! $this->success && $this->tracker !== null && $this->tracker !== '';
+    }
+
+    /**
+     * Whether this later answer ends a settlement that was pending.
+     *
+     * Only a success does, or a failure of the same transaction. Any other
+     * failure (a facilitator that forgot the payment answers "nonce already
+     * used") says nothing about the transaction that was sent, so the buyer
+     * may still be charged.
+     */
+    public function concludes(self $pending): bool
+    {
+        if ($this->success) {
+            return true;
+        }
+
+        return ! $this->isPending()
+            && $this->transaction !== ''
+            && strcasecmp($this->transaction, $pending->transaction) === 0;
     }
 }

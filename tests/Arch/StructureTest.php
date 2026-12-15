@@ -9,6 +9,7 @@ use X402\Facilitator\FacilitatorClient;
 use X402\Facilitator\SettleResult;
 use X402\Facilitator\VerifyResult;
 use X402\Replay\NonceStoreContract;
+use X402\Replay\PendingPaymentStoreContract;
 use X402\Schemes\SchemeContract;
 use X402\Server\PriceTable;
 
@@ -59,6 +60,7 @@ arch('contracts are interfaces')
     ->expect([
         SchemeContract::class,
         NonceStoreContract::class,
+        PendingPaymentStoreContract::class,
         PriceTable::class,
         FacilitatorClient::class,
         Wallet::class,

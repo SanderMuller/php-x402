@@ -6,6 +6,7 @@ namespace X402\Schemes\Evm;
 
 use Elliptic\EC;
 use Random\RandomException;
+use X402\Support\Hex;
 
 /**
  * Client-side signer for EIP-3009 transferWithAuthorization.
@@ -22,16 +23,16 @@ final readonly class AuthorizationSigner
 
     /**
      * @param  array{name: string, version: string, chainId: int, verifyingContract: string}  $domain
-     * @param  array{from: string, to: string, value: string, validAfter: int, validBefore: int, nonce: string}  $message
+     * @param  array{from: string, to: string, value: string, validAfter: int|string, validBefore: int|string, nonce: string}  $message
      * @param  string  $privateKey  0x-prefixed 32-byte hex private key.
-     * @return array{signature: string, authorization: array{from: string, to: string, value: string, validAfter: int, validBefore: int, nonce: string}}
+     * @return array{signature: string, authorization: array{from: string, to: string, value: string, validAfter: string, validBefore: string, nonce: string}}  Ready for `PaymentSignature::$payload`: the spec carries both timestamps as decimal strings.
      */
     public function sign(array $domain, array $message, string $privateKey): array
     {
         $digest = $this->hasher->digest($domain, $message);
         $digestHex = str_starts_with($digest, '0x') ? substr($digest, 2) : $digest;
 
-        $key = str_starts_with($privateKey, '0x') ? substr($privateKey, 2) : $privateKey;
+        $key = Hex::privateKey($privateKey);
 
         $ec = new EC('secp256k1');
         $signingKey = $ec->keyFromPrivate($key, 'hex');
@@ -39,7 +40,11 @@ final readonly class AuthorizationSigner
 
         return [
             'signature' => SignatureExporter::toHex65($sig),
-            'authorization' => $message,
+            'authorization' => [
+                ...$message,
+                'validAfter' => (string) $message['validAfter'],
+                'validBefore' => (string) $message['validBefore'],
+            ],
         ];
     }
 

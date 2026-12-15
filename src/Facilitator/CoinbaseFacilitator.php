@@ -11,6 +11,7 @@ use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamFactoryInterface;
+use X402\Errors\ErrorReason;
 use X402\Exceptions\FacilitatorException;
 use X402\Protocol\PaymentRequired;
 use X402\Protocol\PaymentSignature;
@@ -19,13 +20,13 @@ use X402\Support\JsonReader;
 
 /**
  * Default facilitator client. Targets the Coinbase-hosted facilitator
- * (https://x402.org/facilitator) by default; pass a custom $baseUrl to
- * point at the CDP-authenticated endpoint or a self-hosted facilitator
- * (e.g. x402-rs).
+ * (https://x402.org/facilitator) by default, which only settles on
+ * testnets; pass a custom $baseUrl to point at the CDP-authenticated
+ * endpoint or a self-hosted facilitator (e.g. x402-rs) for mainnet.
  */
 final readonly class CoinbaseFacilitator implements FacilitatorClient
 {
-    public const DEFAULT_BASE_URL = 'https://x402.org/facilitator';
+    public const string DEFAULT_BASE_URL = 'https://x402.org/facilitator';
 
     /**
      * @param  array<string, string>  $defaultHeaders  E.g. authentication headers for CDP.
@@ -36,7 +37,7 @@ final readonly class CoinbaseFacilitator implements FacilitatorClient
         private StreamFactoryInterface $streamFactory,
         private string $baseUrl = self::DEFAULT_BASE_URL,
         private array $defaultHeaders = [],
-        private Version $version = Version::V1,
+        private Version $version = Version::V2,
     ) {}
 
     /**
@@ -52,7 +53,7 @@ final readonly class CoinbaseFacilitator implements FacilitatorClient
         RequestFactoryInterface&StreamFactoryInterface $factory,
         string $baseUrl = self::DEFAULT_BASE_URL,
         array $defaultHeaders = [],
-        Version $version = Version::V1,
+        Version $version = Version::V2,
     ): self {
         return new self(
             http: $http,
@@ -76,16 +77,53 @@ final readonly class CoinbaseFacilitator implements FacilitatorClient
         );
     }
 
+    /**
+     * When the facilitator answers `settlement_pending`, ask once more with
+     * the same payment, as the reference SDK does. The facilitator then looks
+     * up the transaction it already sent. If that gives no final answer, the
+     * result stays pending (`SettleResult::isPending()`).
+     */
     public function settle(PaymentSignature $signature, PaymentRequired $challenge): SettleResult
+    {
+        $result = $this->settleOnce($signature, $challenge);
+
+        if (! $result->isPending()) {
+            return $result;
+        }
+
+        try {
+            $second = $this->settleOnce($signature, $challenge);
+        } catch (FacilitatorException) {
+            // The first answer still holds, and it names the transaction.
+            return $result;
+        }
+
+        return $second->concludes($result) ? $second : $result;
+    }
+
+    private function settleOnce(PaymentSignature $signature, PaymentRequired $challenge): SettleResult
     {
         $body = $this->call('/settle', $this->buildBody($signature, $challenge));
 
+        $transaction = JsonReader::stringOrNull($body, 'transaction') ?? '';
+        $network = JsonReader::stringOrNull($body, 'network') ?? $challenge->network;
+        $payer = JsonReader::stringOrNull($body, 'payer') ?? '';
+        $errorReason = JsonReader::stringOrNull($body, 'errorReason');
+
+        if ($errorReason === ErrorReason::SettlementPending->value) {
+            if ($transaction === '') {
+                throw new FacilitatorException('Facilitator answered settlement_pending without a transaction.');
+            }
+
+            return SettleResult::pending($transaction, $network, $payer, $transaction);
+        }
+
         return new SettleResult(
             success: filter_var($body['success'] ?? false, FILTER_VALIDATE_BOOLEAN),
-            transaction: JsonReader::stringOrNull($body, 'transaction') ?? '',
-            network: JsonReader::stringOrNull($body, 'network') ?? $challenge->network,
-            payer: JsonReader::stringOrNull($body, 'payer') ?? '',
-            errorReason: JsonReader::stringOrNull($body, 'errorReason'),
+            transaction: $transaction,
+            network: $network,
+            payer: $payer,
+            errorReason: $errorReason,
             // v2 settlement receipt may include `amount` — actual
             // atomic-unit amount settled (used by the `upto` scheme).
             amount: JsonReader::stringOrNull($body, 'amount'),
@@ -260,7 +298,9 @@ final readonly class CoinbaseFacilitator implements FacilitatorClient
         // 4xx/5xx is a transport failure — we do NOT follow redirects implicitly
         // because PSR-18 clients vary in their redirect behaviour and a
         // facilitator misconfigured to redirect could leak request payloads.
-        if ($status < 200 || $status >= 300) {
+        // The exception is `settlement_pending`: losing that answer would
+        // lose the transaction the buyer may be charged for.
+        if (($status < 200 || $status >= 300) && ! $this->reportsPendingSettlement($body)) {
             throw new FacilitatorException(sprintf(
                 'Facilitator %s returned HTTP %d: %s',
                 $path,
@@ -270,12 +310,23 @@ final readonly class CoinbaseFacilitator implements FacilitatorClient
         }
 
         try {
-            /** @var array<string, mixed> $decoded */
             $decoded = json_decode($body, true, flags: JSON_THROW_ON_ERROR);
         } catch (JsonException $jsonException) {
             throw new FacilitatorException('Facilitator returned non-JSON body: ' . $jsonException->getMessage(), $jsonException->getCode(), previous: $jsonException);
         }
 
+        if (! is_array($decoded)) {
+            throw new FacilitatorException('Facilitator returned a body that is not a JSON object.');
+        }
+
+        /** @var array<string, mixed> $decoded */
         return $decoded;
+    }
+
+    private function reportsPendingSettlement(string $body): bool
+    {
+        $decoded = json_decode($body, true);
+
+        return is_array($decoded) && ($decoded['errorReason'] ?? null) === ErrorReason::SettlementPending->value;
     }
 }

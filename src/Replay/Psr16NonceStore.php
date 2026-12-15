@@ -26,12 +26,15 @@ final readonly class Psr16NonceStore implements NonceStoreContract
 {
     public function __construct(
         private CacheInterface $cache,
-        private string $prefix = 'x402:nonce:',
+        private string $prefix = 'x402_nonce_',
     ) {}
 
     public function claim(string $network, string $from, string $nonce, int $ttlSeconds): bool
     {
-        $key = $this->prefix . sprintf('%s:%s:%s', $network, strtolower($from), strtolower($nonce));
+        // Hashed, because PSR-16 reserves {}()/\@: in keys. The network name
+        // has a colon, and the payer controls `from` and `nonce`. Shortened,
+        // because PSR-16 stores may refuse keys over 64 characters.
+        $key = $this->prefix . substr(hash('sha256', json_encode([$network, strtolower($from), strtolower($nonce)], JSON_THROW_ON_ERROR)), 0, 48);
 
         if ($this->cache->has($key)) {
             return false;

@@ -21,7 +21,7 @@ final class Eip712Hasher
      * Build the EIP-712 typed-data digest for an EIP-3009 transferWithAuthorization.
      *
      * @param  array{name: string, version: string, chainId: int, verifyingContract: string}  $domain
-     * @param  array{from: string, to: string, value: string, validAfter: int, validBefore: int, nonce: string}  $message
+     * @param  array{from: string, to: string, value: string, validAfter: int|string, validBefore: int|string, nonce: string}  $message
      */
     public function digest(array $domain, array $message): string
     {
@@ -55,7 +55,7 @@ final class Eip712Hasher
     }
 
     /**
-     * @param  array{from: string, to: string, value: string, validAfter: int, validBefore: int, nonce: string}  $message
+     * @param  array{from: string, to: string, value: string, validAfter: int|string, validBefore: int|string, nonce: string}  $message
      */
     private function hashTransferWithAuthorization(array $message): string
     {
@@ -86,16 +86,13 @@ final class Eip712Hasher
         return str_repeat("\x00", 12) . hex2bin($hex);
     }
 
-    private function encodeUint256(int $value): string
+    private function encodeUint256(int|string $value): string
     {
-        if ($value < 0) {
-            throw new InvalidArgumentException('uint256 values must be non-negative.');
+        if (! ctype_digit((string) $value)) {
+            throw new InvalidArgumentException('uint256 values must be non-negative integers.');
         }
 
-        $hex = dechex($value);
-        $hex = str_pad($hex, 64, '0', STR_PAD_LEFT);
-
-        return Hex::toBinary($hex);
+        return $this->encodeUint256String((string) $value);
     }
 
     /**

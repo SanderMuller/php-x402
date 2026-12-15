@@ -47,6 +47,9 @@ enum ErrorReason: string
 
     case UnexpectedSettleError = 'unexpected_settle_error';
 
+    /** Not a failure: the transaction was sent, but is not confirmed yet. */
+    case SettlementPending = 'settlement_pending';
+
     /** Permit2 path — HTTP 412 Precondition Failed. */
     case Permit2AllowanceRequired = 'PERMIT2_ALLOWANCE_REQUIRED';
 

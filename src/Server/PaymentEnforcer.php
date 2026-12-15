@@ -13,19 +13,26 @@ use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use Throwable;
 use X402\Errors\ErrorReason;
 use X402\Exceptions\InvalidPaymentException;
 use X402\Facilitator\FacilitatorClient;
 use X402\Facilitator\SettleResult;
+use X402\Facilitator\VerifyResult;
 use X402\Protocol\PaymentRequired;
 use X402\Protocol\PaymentResponse;
 use X402\Protocol\PaymentSignature;
 use X402\Protocol\Version;
 use X402\Replay\InMemoryNonceStore;
+use X402\Replay\InMemoryPendingPaymentStore;
 use X402\Replay\NonceStoreContract;
+use X402\Replay\PendingPaymentStoreContract;
+use X402\Schemes\Evm\Constants;
 use X402\Schemes\Evm\ExactScheme;
+use X402\Schemes\Evm\NetworkRegistry;
 use X402\Schemes\ReplayKeyExtractor;
 use X402\Schemes\SchemeContract;
+use X402\Support\JsonReader;
 
 /**
  * PSR-15 middleware that enforces the x402 spec on inbound requests.
@@ -38,23 +45,45 @@ use X402\Schemes\SchemeContract;
  *      around the protocol without wrapping the enforcer.
  *   1. Resolve PaymentRequired challenges via PriceTable. Empty list = free.
  *   2. No PAYMENT-SIGNATURE header → return 402 with PAYMENT-REQUIRED.
+ *      A HEAD request gets the same 402 even with one; it is never charged.
  *   3. Has signature → decode, verify shape, claim nonce, call facilitator
- *      verify + settle, attach PAYMENT-RESPONSE, pass to inner handler.
+ *      verify, pass to inner handler with the `VerifyResult` in the
+ *      `x402.verify` attribute.
+ *   4. The handler succeeded → settle, and only then send its response, with
+ *      PAYMENT-RESPONSE attached. The handler threw or answered with an error
+ *      (see `$shouldSettle`) → the buyer is not charged.
+ *      The response gets `Cache-Control: private` unless the handler set its
+ *      own, so a shared cache cannot serve it to the next visitor.
  *
  * The middleware is intentionally framework-agnostic — Laravel / Symfony
  * adapters wrap this and handle the resource → PriceTable lookup their
  * own way.
  *
+ * **The handler runs before the buyer has paid.** The settlement can still
+ * fail after it, and then the response is thrown away. Do work that cannot
+ * be undone after the settlement instead, for example on `SettleSucceeded`
+ * in `DispatchingFacilitator`. The payment must also outlive the handler:
+ * `maxTimeoutSeconds` of the offer has to be longer than the handler takes.
+ *
  * **Idempotency note:** the nonce is claimed BEFORE the facilitator
- * settles. Concurrent attack requests with the same authorization are
+ * verifies. Concurrent attack requests with the same authorization are
  * rejected without hitting the facilitator (DoS protection). The
- * trade-off: if the facilitator's settle fails after the claim, the
- * nonce is burned and the user must regenerate. If the user's
- * connection drops AFTER settle succeeds but before the response
- * reaches them, they cannot retry the same signature — they paid but
- * may not have received content. Hosts that need full idempotency
- * should layer a per-(nonce, from) response cache on top of this
- * middleware.
+ * trade-off: if the facilitator refuses the payment after the claim, the
+ * nonce is burned and the user must regenerate.
+ *
+ * **Unfinished payments:** the settlement can still be pending, the
+ * facilitator can be unreachable, or the handler can fail. With a
+ * `pendingPayments` store, the buyer can send the same payment again for
+ * one hour, or until its authorization expires if it was never sent to
+ * settle. It continues where it stopped, and the content is delivered
+ * once. The handler can run again for it. Without the store, the second
+ * attempt is refused as a replay.
+ *
+ * **Lost responses:** if the user's connection drops AFTER settle
+ * succeeds but before the response reaches them, they cannot retry the
+ * same signature — they paid but may not have received content. Hosts
+ * that need full idempotency should layer a per-(nonce, from) response
+ * cache on top of this middleware (`PaymentResponseCache`).
  */
 final readonly class PaymentEnforcer implements MiddlewareInterface
 {
@@ -64,6 +93,8 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
      * @param  array<string, SchemeContract>  $schemes  Keyed by scheme name (e.g. ["exact" => new ExactScheme]).
      * @param  Closure(ServerRequestInterface): string|ResourceResolver|null  $resourceResolver  Optional; default uses request URI path. Closure or `ResourceResolver` instance — invoked the same way.
      * @param  Closure(ServerRequestInterface): bool|EnforcementPolicy|null  $shouldEnforce  Optional gate. Returns false → skip enforcement (no challenge / nonce / facilitator). `null` (default) = always enforce.
+     * @param  PendingPaymentStoreContract|null  $pendingPayments  Lets a buyer send an unfinished payment again. Share it between all workers, like the nonce store.
+     * @param  Closure(ResponseInterface): bool|null  $shouldSettle  Optional. Tells from the page's response whether the page succeeded, so the buyer pays. Default: every status below 400, redirects too.
      */
     public function __construct(
         private PriceTable $priceTable,
@@ -72,22 +103,25 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
         private array $schemes,
         private ResponseFactoryInterface $responseFactory,
         private StreamFactoryInterface $streamFactory,
-        private Version $version = Version::V1,
+        private Version $version = Version::V2,
         private Closure|ResourceResolver|null $resourceResolver = null,
         private Closure|EnforcementPolicy|null $shouldEnforce = null,
         ?LoggerInterface $logger = null,
+        private ?PendingPaymentStoreContract $pendingPayments = null,
+        private ?Closure $shouldSettle = null,
     ) {
         $this->logger = $logger ?? new NullLogger();
     }
 
     /**
-     * Test- and dev-only factory. Wires `InMemoryNonceStore` (process-
-     * local), the EVM `exact` scheme, and a single PSR-17 factory.
+     * Test- and dev-only factory. Wires `InMemoryNonceStore` and
+     * `InMemoryPendingPaymentStore` (both process-local), the EVM `exact`
+     * scheme, and a single PSR-17 factory.
      *
      * **Do NOT use in production.** `InMemoryNonceStore` is per-process
      * only; multi-worker deployments accept the same `(network, from,
-     * nonce)` on different workers, breaking replay protection — a
-     * paying user can be billed multiple times. Production hosts use
+     * nonce)` on different workers, breaking replay protection — the
+     * handler can run several times for one payment. Production hosts use
      * the explicit constructor with an atomic nonce store (e.g.
      * `LaravelNonceStore` from laravel-x402, or a Redis `SETNX EX`
      * adapter implementing `NonceStoreContract`).
@@ -98,7 +132,7 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
         PriceTable $priceTable,
         FacilitatorClient $facilitator,
         ResponseFactoryInterface&StreamFactoryInterface $factory,
-        Version $version = Version::V1,
+        Version $version = Version::V2,
     ): self {
         return new self(
             priceTable: $priceTable,
@@ -108,6 +142,7 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
             responseFactory: $factory,
             streamFactory: $factory,
             version: $version,
+            pendingPayments: new InMemoryPendingPaymentStore(),
         );
     }
 
@@ -120,7 +155,10 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
         }
 
         $resource = $this->resolveResource($request);
-        $challenges = $this->priceTable->challengesFor($resource);
+        $challenges = array_map(
+            fn (PaymentRequired $offer): PaymentRequired => $this->completeOffer($offer, $request),
+            $this->offersFor($resource),
+        );
 
         if ($challenges === []) {
             return $handler->handle($request);
@@ -134,6 +172,17 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
             return $this->challenge($challenges, 'Payment required.', fallbackResource: (string) $request->getUri());
         }
 
+        // A HEAD response has no body, so the buyer would pay for nothing.
+        // Refused before the nonce is claimed: the same payment still works
+        // on the GET.
+        if (strtoupper($request->getMethod()) === 'HEAD') {
+            return $this->challenge(
+                $challenges,
+                'A HEAD request cannot be paid.',
+                fallbackResource: (string) $request->getUri(),
+            );
+        }
+
         try {
             // Reuse the parse done by PaymentResponseCache (when present
             // in the chain) instead of re-decoding the header. Falls
@@ -143,8 +192,21 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
             $signature = $cached instanceof PaymentSignature ? $cached : PaymentSignature::fromHeader($headerLine);
             $challenge = $this->matchChallenge($signature, $challenges);
             $scheme = $this->schemeFor($signature->scheme);
-            $scheme->verifyShape($signature, $challenge);
-            $this->guardReplay($scheme, $signature);
+            // Binds the exact payment to the exact request: a pending payment
+            // for one page must not buy another. `$resource` can be the same
+            // for several pages, such as a path without its query.
+            $resendKey = substr(hash('sha256', implode("\0", [$request->getMethod(), (string) $request->getUri(), $resource, $headerLine])), 0, 48);
+            $payment = $this->takeUnfinished($resendKey) ?? UnfinishedPayment::start();
+
+            // A submitted payment passed this before. By now it may have
+            // expired, while its transaction can still confirm.
+            if (! $payment->isSubmitted()) {
+                $scheme->verifyShape($signature, $challenge);
+            }
+
+            if (! $payment->isResend) {
+                $this->guardReplay($scheme, $signature);
+            }
         } catch (InvalidPaymentException $invalidPaymentException) {
             $this->logger->warning('x402: invalid payment payload', ['reason' => $invalidPaymentException->getMessage()]);
 
@@ -163,7 +225,21 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
             'network' => $signature->network,
         ]);
 
-        $verify = $this->facilitator->verify($signature, $challenge);
+        if ($payment->isSubmitted()) {
+            $settle = $this->settle($signature, $challenge, $payment, $resendKey);
+
+            return $settle->success
+                ? $this->deliverCharged($settle, $payment, $resendKey, $handler, $request)
+                : $this->unsettledResponse($settle, $payment, $resendKey, $challenges, $request);
+        }
+
+        try {
+            $verify = $this->facilitator->verify($signature, $challenge);
+        } catch (Throwable $throwable) {
+            $this->rememberUnfinished($resendKey, $payment);
+
+            throw $throwable;
+        }
 
         if (! $verify->isValid) {
             $this->logger->info('x402: facilitator rejected', ['reason' => $verify->invalidReason]);
@@ -175,34 +251,86 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
             );
         }
 
-        $settle = $this->facilitator->settle($signature, $challenge);
+        $payment = $payment->withPayer($verify->payer);
+        [$response, $isSuccessful] = $this->runPage($handler, $request, $verify, $payment, $resendKey);
 
-        if ($settle->isPending()) {
-            $this->logger->info('x402: settlement pending — async webhook will resolve', [
-                'network' => $settle->network,
-                'tracker' => $settle->tracker,
-            ]);
+        if (! $isSuccessful) {
+            $this->logger->info('x402: page failed, buyer not charged', ['status' => $response->getStatusCode()]);
 
-            return $this->pendingResponse($settle);
+            return $response;
         }
 
-        if (! $settle->success) {
-            $this->logger->warning('x402: settlement failed', ['reason' => $settle->errorReason]);
+        $settle = $this->settle($signature, $challenge, $payment, $resendKey);
 
-            return $this->challenge(
-                $challenges,
-                $settle->errorReason ?? 'Settlement failed.',
-                fallbackResource: (string) $request->getUri(),
-            );
+        return $settle->success
+            ? $this->withReceipt($response, $settle)
+            : $this->unsettledResponse($settle, $payment, $resendKey, $challenges, $request);
+    }
+
+    /**
+     * Run the page for a payment that an earlier attempt sent to settle. It
+     * only runs when the buyer is charged for certain.
+     */
+    private function deliverCharged(
+        SettleResult $settle,
+        UnfinishedPayment $payment,
+        string $resendKey,
+        RequestHandlerInterface $handler,
+        ServerRequestInterface $request,
+    ): ResponseInterface {
+        $verify = new VerifyResult(isValid: true, payer: $settle->payer === '' ? $payment->payer : $settle->payer);
+        [$response, $isSuccessful] = $this->runPage($handler, $request, $verify, $payment->withSettlement($settle), $resendKey);
+
+        // `PaymentResponseCache` keeps every 2xx that has a receipt, and would
+        // answer the next attempt with this failed page.
+        return $isSuccessful || $response->getStatusCode() >= 300 ? $this->withReceipt($response, $settle) : $response;
+    }
+
+    /**
+     * @return array{ResponseInterface, bool} The response, and whether the page succeeded.
+     */
+    private function runPage(
+        RequestHandlerInterface $handler,
+        ServerRequestInterface $request,
+        VerifyResult $verify,
+        UnfinishedPayment $payment,
+        string $resendKey,
+    ): array {
+        $isSuccessful = false;
+
+        try {
+            $response = $handler->handle($request->withAttribute('x402.verify', $verify));
+            $isSuccessful = $this->isPageSuccessful($response);
+        } finally {
+            if (! $isSuccessful) {
+                $this->rememberUnfinished($resendKey, $payment);
+            }
         }
 
+        // Also for a failed page: a shared cache would answer other buyers with it.
+        return [
+            $response->hasHeader('Cache-Control') ? $response : $response->withHeader('Cache-Control', 'private'),
+            $isSuccessful,
+        ];
+    }
+
+    /**
+     * A redirect counts as a success, because it can point to the content.
+     */
+    private function isPageSuccessful(ResponseInterface $response): bool
+    {
+        return $this->shouldSettle instanceof Closure
+            ? ($this->shouldSettle)($response)
+            : $response->getStatusCode() < 400;
+    }
+
+    private function withReceipt(ResponseInterface $response, SettleResult $settle): ResponseInterface
+    {
         $this->logger->debug('x402: payment settled', [
             'network' => $settle->network,
             'payer' => $settle->payer,
             'tx' => $settle->transaction,
         ]);
-
-        $response = $handler->handle($request->withAttribute('x402.settle', $settle));
 
         $receipt = new PaymentResponse(
             success: true,
@@ -218,50 +346,221 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
     }
 
     /**
+     * The answer to a payment that is pending or failed. It never has content
+     * of the page, which may have run already.
+     *
+     * @param  list<PaymentRequired>  $challenges
+     */
+    private function unsettledResponse(
+        SettleResult $settle,
+        UnfinishedPayment $payment,
+        string $resendKey,
+        array $challenges,
+        ServerRequestInterface $request,
+    ): ResponseInterface {
+        if ($settle->isPending()) {
+            $this->logger->info('x402: settlement pending', [
+                'network' => $settle->network,
+                'tracker' => $settle->tracker,
+                'tx' => $settle->transaction,
+            ]);
+
+            // Without a transaction, the facilitator reports the outcome by
+            // webhook and the host decides how the buyer gets the content.
+            if ($settle->transaction !== '') {
+                $this->rememberUnfinished($resendKey, $payment->withSettlement($settle));
+            }
+
+            return $this->pendingResponse($settle);
+        }
+
+        $this->logger->warning('x402: settlement failed', ['reason' => $settle->errorReason]);
+
+        return $this->challenge(
+            $challenges,
+            $settle->errorReason ?? 'Settlement failed.',
+            // Clients answer a 402 with a new payment. After a lost answer the
+            // buyer may have been charged, even when this attempt names a failed
+            // transaction: the facilitator can send one for each attempt.
+            statusCode: $payment->isAnswerLost ? 400 : 402,
+            fallbackResource: (string) $request->getUri(),
+        );
+    }
+
+    /**
+     * The decoded path comes first, because routers decode `/%70remium` and
+     * serve `/premium`. The encoded one could be free, or match a cheaper
+     * pattern. A `resourceResolver` returns the name the price table knows,
+     * so that name comes first.
+     *
+     * @return list<PaymentRequired>
+     */
+    private function offersFor(string $resource): array
+    {
+        $decoded = rawurldecode($resource);
+        [$first, $second] = $this->resourceResolver === null ? [$decoded, $resource] : [$resource, $decoded];
+        $offers = $this->priceTable->challengesFor($first);
+
+        return $offers === [] && $first !== $second
+            ? $this->priceTable->challengesFor($second)
+            : $offers;
+    }
+
+    /**
+     * Fill in the fields the spec requires and the host left out. v2 requires
+     * CAIP-2 network names, so a v1 name such as `base-sepolia` is translated.
+     * Use the result for the challenge and for the facilitator, so both see
+     * the same offer.
+     */
+    private function completeOffer(PaymentRequired $offer, ServerRequestInterface $request): PaymentRequired
+    {
+        $isV1 = $this->version === Version::V1;
+
+        return new PaymentRequired(
+            scheme: $offer->scheme,
+            network: $isV1 ? $offer->network : NetworkRegistry::toCaip2($offer->network),
+            amount: $offer->amount,
+            asset: $offer->asset,
+            payTo: $offer->payTo,
+            maxTimeoutSeconds: $offer->maxTimeoutSeconds,
+            resource: $offer->resource ?? ($isV1 ? (string) $request->getUri() : null),
+            description: $offer->description ?? ($isV1 ? '' : null),
+            mimeType: $offer->mimeType,
+            extra: $this->extraWithEip712Domain($offer),
+            extensions: $offer->extensions,
+        );
+    }
+
+    /**
+     * The offer's `extra`, with the token's EIP-712 domain when it is missing.
+     *
+     * `scheme_exact_evm.md` requires `extra.name` and `extra.version` for
+     * eip3009: clients sign with them, and facilitators refuse a payment
+     * whose requirements lack them.
+     *
+     * Only the registry's own asset is filled in: any other token on the
+     * same network has a different domain, and a wrong one is harder to
+     * diagnose than a missing one.
+     *
+     * @return array<string, mixed>
+     */
+    private function extraWithEip712Domain(PaymentRequired $offer): array
+    {
+        $extra = $offer->extra;
+        $method = JsonReader::stringOrNull($extra, 'assetTransferMethod') ?? Constants::TRANSFER_METHOD_EIP3009;
+
+        if ($offer->scheme !== ExactScheme::NAME || $method !== Constants::TRANSFER_METHOD_EIP3009) {
+            return $extra;
+        }
+
+        $known = NetworkRegistry::get(NetworkRegistry::toCaip2($offer->network));
+
+        if ($known === null || strcasecmp($known['asset'], $offer->asset) !== 0) {
+            return $extra;
+        }
+
+        foreach (['name' => $known['eip712Name'], 'version' => $known['eip712Version']] as $field => $default) {
+            if (in_array(JsonReader::stringOrNull($extra, $field), [null, ''], true)) {
+                $extra[$field] = $default;
+            }
+        }
+
+        return $extra;
+    }
+
+    /**
+     * Settle, unless an earlier attempt did. Keep the pending result of an
+     * earlier attempt when the new answer does not end it. Answering 402 there
+     * would make the buyer pay again for a transaction that may still confirm.
+     */
+    private function settle(PaymentSignature $signature, PaymentRequired $challenge, UnfinishedPayment $payment, string $resendKey): SettleResult
+    {
+        $earlier = $payment->settlement;
+
+        if ($earlier?->success === true) {
+            return $earlier;
+        }
+
+        try {
+            $settle = $this->facilitator->settle($signature, $challenge);
+        } catch (Throwable $throwable) {
+            $this->rememberUnfinished($resendKey, $payment->withLostAnswer());
+
+            throw $throwable;
+        }
+
+        return $earlier instanceof SettleResult && ! $settle->concludes($earlier) ? $earlier : $settle;
+    }
+
+    private function takeUnfinished(string $resendKey): ?UnfinishedPayment
+    {
+        $state = $this->pendingPayments?->take($resendKey);
+
+        return $state === null ? null : UnfinishedPayment::fromState($state);
+    }
+
+    private function rememberUnfinished(string $resendKey, UnfinishedPayment $payment): void
+    {
+        $ttl = $payment->keepUntil - time();
+
+        if ($ttl <= 0) {
+            return;
+        }
+
+        try {
+            $this->pendingPayments?->remember($resendKey, $payment->toState(), $ttl);
+        } catch (Throwable $throwable) {
+            // Must not hide the facilitator's error or the pending answer.
+            $this->logger->error('x402: could not store an unfinished payment; the buyer cannot send it again', [
+                'exception' => $throwable,
+            ]);
+        }
+    }
+
+    /**
      * Build the 202 Accepted response for an async-settlement in flight.
-     * The wrapped handler MUST NOT be invoked — the buyer has signed
-     * the authorization but the on-chain transfer has not confirmed,
-     * so delivering content now defeats x402.
+     * The response of the wrapped handler MUST NOT be sent — the buyer has
+     * signed the authorization but the on-chain transfer has not
+     * confirmed, so delivering content now defeats x402.
      *
      * The body advertises the tracker so the buyer can poll a
      * host-defined endpoint (or be served via host-side long-polling
      * — out of scope here). The PAYMENT-RESPONSE header carries the
-     * pending receipt shape (`success: false`, `tracker: <id>`, no
-     * transaction) for clients that already parse it.
+     * pending receipt shape (`success: false`, `tracker: <id>`) for
+     * clients that already parse it. Both name the transaction when it is
+     * known. The buyer can then check it on chain, and send the same
+     * payment again if the host wired a `pendingPayments` store.
      *
-     * **Lost-receipt tradeoff.** `PaymentResponseCache` is wired to
-     * skip caching this 202 (replaying a stale tracker after webhook
-     * resolution would lie about the settlement state — peer Q4 in
-     * `internal/specs/spec-inbound-webhook.md`). One consequence: a
-     * buyer whose connection drops before the 202 lands cannot retry
-     * the same `X-PAYMENT` to recover the tracker — the nonce is
-     * already claimed and replay-guard returns 400. Hosts that care
-     * about this gap MUST expose a separate poll endpoint keyed on
-     * `(network, nonce)` so the buyer can request the tracker
-     * out-of-band; their pending row already carries it.
+     * **A lost 202.** `PaymentResponseCache` never caches this answer.
+     * Without a transaction, or without a `pendingPayments` store, a buyer
+     * who loses it cannot send the payment again (400). Expose a poll
+     * endpoint keyed on `(network, nonce)` for them; the pending row has
+     * the tracker.
      */
     private function pendingResponse(SettleResult $settle): ResponseInterface
     {
         $receipt = new PaymentResponse(
             success: false,
-            transaction: '',
+            transaction: $settle->transaction,
             network: $settle->network,
             payer: $settle->payer,
             amount: $settle->amount,
             extensions: $settle->extensions,
             tracker: $settle->tracker,
+            errorReason: $settle->errorReason,
         );
 
-        $body = json_encode(
-            ['status' => 'pending', 'tracker' => $settle->tracker ?? ''],
-            JSON_THROW_ON_ERROR,
-        );
+        $body = ['status' => 'pending', 'tracker' => $settle->tracker ?? ''];
+
+        if ($settle->transaction !== '') {
+            $body['transaction'] = $settle->transaction;
+        }
 
         return $this->responseFactory
             ->createResponse(202, 'Accepted')
             ->withHeader('Content-Type', 'application/json')
             ->withHeader($this->version->responseHeader(), $receipt->toHeader())
-            ->withBody($this->streamFactory->createStream($body));
+            ->withBody($this->streamFactory->createStream(json_encode($body, JSON_THROW_ON_ERROR)));
     }
 
     /**
@@ -344,17 +643,26 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
     }
 
     /**
+     * The offer this payment is for. With several offers on one network, for
+     * example USDC and EURC, the v2 `accepted` echo says which one. Without
+     * a full match the first one is used, and the facilitator decides.
+     *
      * @param  list<PaymentRequired>  $challenges
      */
     private function matchChallenge(PaymentSignature $signature, array $challenges): PaymentRequired
     {
-        foreach ($challenges as $challenge) {
-            if ($challenge->scheme === $signature->scheme && $challenge->network === $signature->network) {
-                return $challenge;
+        $candidates = array_values(array_filter(
+            $challenges,
+            static fn (PaymentRequired $offer): bool => $offer->scheme === $signature->scheme && $offer->network === $signature->network,
+        ));
+
+        foreach ($candidates as $candidate) {
+            if ($signature->accepted instanceof PaymentRequired && $this->isSameOffer($candidate, $signature->accepted)) {
+                return $candidate;
             }
         }
 
-        throw InvalidPaymentException::with(
+        return $candidates[0] ?? throw InvalidPaymentException::with(
             ErrorReason::InvalidPaymentRequirements,
             sprintf(
                 'No matching challenge for scheme="%s" network="%s".',
@@ -362,6 +670,13 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
                 $signature->network,
             ),
         );
+    }
+
+    private function isSameOffer(PaymentRequired $offer, PaymentRequired $accepted): bool
+    {
+        return $offer->amount === $accepted->amount
+            && strcasecmp($offer->asset, $accepted->asset) === 0
+            && strcasecmp($offer->payTo, $accepted->payTo) === 0;
     }
 
     private function schemeFor(string $name): SchemeContract

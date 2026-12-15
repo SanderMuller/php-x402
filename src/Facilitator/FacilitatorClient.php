@@ -24,8 +24,10 @@ interface FacilitatorClient
     public function verify(PaymentSignature $signature, PaymentRequired $challenge): VerifyResult;
 
     /**
-     * Broadcast settlement on-chain. Idempotent on (nonce, from) per the
-     * EIP-3009 spec — duplicate submissions return the original transaction.
+     * Broadcast settlement on-chain. Can be called again with the same
+     * payment after a pending or a lost answer. The repeat can then fail with
+     * "nonce already used", which does not prove that the buyer was not
+     * charged. See `SettleResult::concludes()`.
      *
      * @throws FacilitatorException On transport failure.
      */

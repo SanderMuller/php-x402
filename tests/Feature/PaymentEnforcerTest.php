@@ -5,15 +5,11 @@ declare(strict_types=1);
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response as PsrResponse;
 use Nyholm\Psr7\ServerRequest;
+use Nyholm\Psr7\Uri;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
-use X402\Facilitator\DiscoveryPage;
-use X402\Facilitator\DiscoveryQuery;
 use X402\Facilitator\FacilitatorClient;
-use X402\Facilitator\SettleResult;
-use X402\Facilitator\SupportedKinds;
-use X402\Facilitator\VerifyResult;
 use X402\Protocol\PaymentRequired;
 use X402\Protocol\PaymentSignature;
 use X402\Protocol\Version;
@@ -22,9 +18,12 @@ use X402\Schemes\Evm\ExactScheme;
 use X402\Schemes\SchemeContract;
 use X402\Server\EnforcementPolicy;
 use X402\Server\PaymentEnforcer;
+use X402\Server\PriceTable;
+use X402\Server\RegexPriceTable;
 use X402\Server\ResourceResolver;
 use X402\Server\StaticPriceTable;
 use X402\Testing\FakeFacilitator;
+use X402\Tests\Fixtures\PendingFacilitator;
 
 final class OkHandler implements RequestHandlerInterface
 {
@@ -43,35 +42,6 @@ final class EnforcerCountingHandler implements RequestHandlerInterface
         ++$this->calls;
 
         return new PsrResponse(200, ['Content-Type' => 'text/plain'], 'protected resource');
-    }
-}
-
-final readonly class PendingFacilitator implements FacilitatorClient
-{
-    public function __construct(
-        public string $tracker = 'tracker-async-1',
-        public string $network = 'eip155:8453',
-        public string $payer = '0xpayerFromFac',
-    ) {}
-
-    public function verify(PaymentSignature $signature, PaymentRequired $challenge): VerifyResult
-    {
-        return new VerifyResult(isValid: true, payer: $this->payer);
-    }
-
-    public function settle(PaymentSignature $signature, PaymentRequired $challenge): SettleResult
-    {
-        return SettleResult::pending($this->tracker, $this->network, $this->payer);
-    }
-
-    public function supported(): SupportedKinds
-    {
-        return new SupportedKinds(kinds: []);
-    }
-
-    public function discoverResources(DiscoveryQuery $query = new DiscoveryQuery()): DiscoveryPage
-    {
-        return new DiscoveryPage(items: [], limit: $query->limit, offset: $query->offset, total: 0);
     }
 }
 
@@ -143,8 +113,8 @@ it('passes through when the resource is not priced', function (): void {
 it('settles and returns the inner response with PAYMENT-RESPONSE on a valid payment', function (): void {
     $response = buildEnforcer()->process(buildSignedRequest('X-PAYMENT'), new OkHandler());
 
-    expect($response->getStatusCode())->toBe(200);
-    expect($response->getHeaderLine('X-PAYMENT-RESPONSE'))->not->toBe('');
+    expect($response->getStatusCode())->toBe(200)
+        ->and($response->getHeaderLine('X-PAYMENT-RESPONSE'))->not->toBe('');
 });
 
 it('returns 402 when facilitator verify fails', function (): void {
@@ -180,16 +150,6 @@ it('returns 202 Accepted with tracker body when settle returns pending', functio
         ->and($receipt['tracker'])->toBe('tracker-async-7');
 });
 
-it('does not invoke the inner handler when settle is pending', function (): void {
-    $handler = new EnforcerCountingHandler();
-    $facilitator = new PendingFacilitator();
-
-    $response = buildEnforcer($facilitator)->process(buildSignedRequest('X-PAYMENT'), $handler);
-
-    expect($response->getStatusCode())->toBe(202)
-        ->and($handler->calls)->toBe(0);
-});
-
 it('rejects nonce reuse', function (): void {
     $request = buildSignedRequest('X-PAYMENT');
     $enforcer = buildEnforcer();
@@ -205,8 +165,9 @@ it('rejects nonce reuse', function (): void {
 it('uses v2 headers when configured for v2', function (): void {
     $response = buildEnforcer(version: Version::V2)->process(new ServerRequest('GET', '/premium'), new OkHandler());
 
-    expect($response->getStatusCode())->toBe(402);
-    expect($response->hasHeader('PAYMENT-REQUIRED'))->toBeTrue();
+    expect($response->getStatusCode())->toBe(402)
+        ->and($response->hasHeader('PAYMENT-REQUIRED'))
+        ->toBeTrue();
 });
 
 it('skips the entire pipeline when shouldEnforce returns false', function (): void {
@@ -242,7 +203,7 @@ it('skips the entire pipeline when shouldEnforce returns false', function (): vo
 
     expect($response->getStatusCode())->toBe(200)
         ->and((string) $response->getBody())->toBe('protected resource')
-        ->and($response->hasHeader('X-PAYMENT-RESPONSE'))->toBeFalse()
+        ->and($response->hasHeader('PAYMENT-RESPONSE'))->toBeFalse()
         ->and($facilitator->verifyCalls())->toBe([])
         ->and($facilitator->settleCalls())->toBe([])
         ->and($nonceStore->claim('eip155:8453', '0xfrom', '0xanynonce', 60))->toBeTrue();
@@ -347,8 +308,8 @@ it('still claims the nonce when challenge.extra.assetTransferMethod is non-strin
         streamFactory: $factory,
     );
 
-    $request = buildSignedRequest('X-PAYMENT');
-    $payload = json_decode((string) base64_decode($request->getHeaderLine('X-PAYMENT'), true), true);
+    $request = buildSignedRequest('PAYMENT-SIGNATURE');
+    $payload = json_decode((string) base64_decode($request->getHeaderLine('PAYMENT-SIGNATURE'), true), true);
     /** @var array{payload: array{authorization: array{from: string, nonce: string}}} $payload */
     $from = $payload['payload']['authorization']['from'];
     $nonce = $payload['payload']['authorization']['nonce'];
@@ -413,7 +374,7 @@ it('reaches the facilitator on a valid upto-EVM payment without hitting the in-p
         ],
     ];
     $request = (new ServerRequest('GET', '/premium'))
-        ->withHeader('X-PAYMENT', base64_encode((string) json_encode($payload)));
+        ->withHeader('PAYMENT-SIGNATURE', base64_encode((string) json_encode($payload)));
 
     $response = $enforcer->process($request, new OkHandler());
 
@@ -487,7 +448,7 @@ it('does not claim on payload.authorization when the challenge declares a non-ei
         ],
     ];
     $request = (new ServerRequest('GET', '/premium'))
-        ->withHeader('X-PAYMENT', base64_encode((string) json_encode($payload)));
+        ->withHeader('PAYMENT-SIGNATURE', base64_encode((string) json_encode($payload)));
 
     $enforcer->process($request, new OkHandler());
 
@@ -600,8 +561,8 @@ it('does NOT claim nonces for custom non-RKE schemes — defers to facilitator (
         streamFactory: $factory,
     );
 
-    $request = buildSignedRequest('X-PAYMENT');
-    $payload = json_decode((string) base64_decode($request->getHeaderLine('X-PAYMENT'), true), true);
+    $request = buildSignedRequest('PAYMENT-SIGNATURE');
+    $payload = json_decode((string) base64_decode($request->getHeaderLine('PAYMENT-SIGNATURE'), true), true);
     /** @var array{payload: array{authorization: array{from: string, nonce: string}}} $payload */
     $from = $payload['payload']['authorization']['from'];
     $nonce = $payload['payload']['authorization']['nonce'];
@@ -620,3 +581,244 @@ it('does NOT claim nonces for custom non-RKE schemes — defers to facilitator (
         ->and($first->getStatusCode())->toBe(200)
         ->and($second->getStatusCode())->toBe(200);
 });
+
+/**
+ * @param  array<string, mixed>  $extra
+ */
+function usdcOffer(string $network = 'eip155:84532', string $asset = '0x036CbD53842c5426634e7929541eC2318f3dCF7e', array $extra = [], string $scheme = 'exact'): PaymentRequired
+{
+    return new PaymentRequired(
+        scheme: $scheme,
+        network: $network,
+        amount: '10000',
+        asset: $asset,
+        payTo: '0x000000000000000000000000000000000000beef',
+        maxTimeoutSeconds: 120,
+        resource: 'https://example.test/premium',
+        description: 'Premium',
+        mimeType: 'application/json',
+        extra: $extra,
+    );
+}
+
+/**
+ * The single `accepts[]` entry a v1 server offers for `$offer`.
+ *
+ * @return array<string, mixed>
+ */
+function offeredEntry(PaymentRequired $offer): array
+{
+    $response = PaymentEnforcer::forTesting(
+        priceTable: new StaticPriceTable(['/premium' => [$offer]]),
+        facilitator: new FakeFacilitator(),
+        factory: new Psr17Factory(),
+        version: Version::V1,
+    )->process(new ServerRequest('GET', '/premium'), new OkHandler());
+
+    /** @var array{accepts: list<array<string, mixed>>} $body */
+    $body = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
+
+    return $body['accepts'][0];
+}
+
+it('adds the EIP-712 domain of a known asset to an exact offer that omits it', function (string $network, string $asset, string $name): void {
+    // scheme_exact_evm.md: `extra.name` and `extra.version` are REQUIRED
+    // for eip3009. Facilitators refuse the payment without them
+    // (`invalid_exact_evm_missing_eip712_domain`).
+    $offer = usdcOffer($network, $asset);
+
+    expect(offeredEntry($offer))->toBe([...$offer->toArrayV1(), 'extra' => ['name' => $name, 'version' => '2']]);
+})->with([
+    'Base Sepolia' => ['eip155:84532', '0x036CbD53842c5426634e7929541eC2318f3dCF7e', 'USDC'],
+    'Base mainnet' => ['eip155:8453', '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', 'USD Coin'],
+    'lower-case asset' => ['eip155:84532', '0x036cbd53842c5426634e7929541ec2318f3dcf7e', 'USDC'],
+    'v1 network slug' => ['base-sepolia', '0x036CbD53842c5426634e7929541eC2318f3dCF7e', 'USDC'],
+]);
+
+it('sends the facilitator the same EIP-712 domain it offered', function (): void {
+    $facilitator = new FakeFacilitator();
+    $enforcer = PaymentEnforcer::forTesting(
+        priceTable: new StaticPriceTable(['/premium' => [usdcOffer('eip155:8453', '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913')]]),
+        facilitator: $facilitator,
+        factory: new Psr17Factory(),
+    );
+
+    $response = $enforcer->process(buildSignedRequest('PAYMENT-SIGNATURE'), new OkHandler());
+
+    $domain = ['name' => 'USD Coin', 'version' => '2'];
+    expect($response->getStatusCode())->toBe(200)
+        ->and($facilitator->verifyCalls()[0]['challenge']->extra)->toBe($domain)
+        ->and($facilitator->settleCalls()[0]['challenge']->extra)->toBe($domain);
+});
+
+it('keeps the EIP-712 fields the host set and adds only the missing one', function (): void {
+    expect(offeredEntry(usdcOffer(extra: ['name' => 'Custom', 'version' => '9']))['extra'])->toBe(['name' => 'Custom', 'version' => '9'])
+        ->and(offeredEntry(usdcOffer(extra: ['name' => 'Custom', 'foo' => 'bar']))['extra'])->toBe(['name' => 'Custom', 'foo' => 'bar', 'version' => '2'])
+        ->and(offeredEntry(usdcOffer(extra: ['name' => '', 'version' => '2']))['extra'])->toBe(['name' => 'USDC', 'version' => '2']);
+});
+
+it('does not guess an EIP-712 domain it cannot know', function (PaymentRequired $offer): void {
+    expect(offeredEntry($offer))->toBe($offer->toArrayV1());
+})->with([
+    // Another token on a known network has its own domain; the USDC one would be wrong.
+    'unknown asset' => fn (): PaymentRequired => usdcOffer(asset: '0x808456652fdb597867f38412077A9182bf77359F'),
+    'unknown network' => fn (): PaymentRequired => usdcOffer('eip155:999999'),
+    'permit2 transfer method' => fn (): PaymentRequired => usdcOffer(extra: ['assetTransferMethod' => 'permit2']),
+    'other scheme' => fn (): PaymentRequired => usdcOffer(scheme: 'upto'),
+]);
+
+it('never charges for a HEAD request and leaves the payment usable for the GET', function (): void {
+    $facilitator = new FakeFacilitator();
+    $enforcer = buildEnforcer($facilitator, Version::V2);
+    $handler = new EnforcerCountingHandler();
+    $get = buildSignedRequest('PAYMENT-SIGNATURE');
+
+    $head = $enforcer->process($get->withMethod('HEAD'), $handler);
+
+    expect($head->getStatusCode())->toBe(402)
+        ->and($head->hasHeader('PAYMENT-REQUIRED'))->toBeTrue()
+        ->and($head->hasHeader('PAYMENT-RESPONSE'))->toBeFalse()
+        ->and($facilitator->verifyCalls())->toBe([])
+        ->and($facilitator->settleCalls())->toBe([])
+        ->and($handler->calls)->toBe(0)
+        ->and($enforcer->process($get, $handler)->getStatusCode())->toBe(200);
+});
+
+it('answers an unpaid HEAD with the same challenge as a GET', function (): void {
+    $enforcer = buildEnforcer(version: Version::V2);
+    $get = $enforcer->process(new ServerRequest('GET', '/premium'), new OkHandler());
+    $head = $enforcer->process(new ServerRequest('HEAD', '/premium'), new OkHandler());
+
+    expect($head->getStatusCode())->toBe(402)
+        ->and($head->getHeaders())->toBe($get->getHeaders());
+});
+
+it('serves HEAD on a resource that is free', function (): void {
+    expect(buildEnforcer()->process(new ServerRequest('HEAD', '/free'), new OkHandler())->getStatusCode())->toBe(200);
+});
+
+it('answers 400 when the payment header is JSON but not an object', function (string $json): void {
+    $request = (new ServerRequest('GET', '/premium'))->withHeader('PAYMENT-SIGNATURE', base64_encode($json));
+
+    expect(buildEnforcer(version: Version::V2)->process($request, new OkHandler())->getStatusCode())->toBe(400);
+})->with(['"text"', '5', 'null', 'true', 'false', '[]']);
+
+it('keeps a paid response out of shared caches unless the host set its own policy', function (): void {
+    $hostPolicy = new class implements RequestHandlerInterface {
+        public function handle(ServerRequestInterface $request): ResponseInterface
+        {
+            return new PsrResponse(200, ['Cache-Control' => 'no-store'], 'paid');
+        }
+    };
+
+    expect(buildEnforcer()->process(buildSignedRequest('X-PAYMENT'), new OkHandler())->getHeaderLine('Cache-Control'))->toBe('private')
+        ->and(buildEnforcer()->process(buildSignedRequest('X-PAYMENT'), $hostPolicy)->getHeaderLine('Cache-Control'))->toBe('no-store')
+        // Only paid content is touched.
+        ->and(buildEnforcer()->process(new ServerRequest('GET', '/free'), new OkHandler())->hasHeader('Cache-Control'))->toBeFalse();
+});
+
+it('completes a v1 offer with the resource and description v1 requires', function (): void {
+    $facilitator = new FakeFacilitator();
+    $enforcer = buildEnforcer($facilitator);
+    $uri = 'https://example.test/premium?page=2';
+
+    $response = $enforcer->process(new ServerRequest('GET', $uri), new OkHandler());
+    /** @var array{accepts: list<array<string, mixed>>} $body */
+    $body = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
+
+    $enforcer->process(buildSignedRequest('X-PAYMENT')->withUri(new Uri($uri)), new OkHandler());
+
+    expect($body['accepts'][0]['resource'])->toBe($uri)
+        ->and($body['accepts'][0]['description'])->toBe('')
+        // The facilitator must see the offer the buyer saw.
+        ->and($facilitator->verifyCalls()[0]['challenge']->resource)->toBe($uri);
+});
+
+it('translates a v1 network name on v2 and leaves it alone on v1', function (): void {
+    $facilitator = new FakeFacilitator();
+    $enforcer = PaymentEnforcer::forTesting(
+        priceTable: new StaticPriceTable(['/premium' => [usdcOffer('base', '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913')]]),
+        facilitator: $facilitator,
+        factory: new Psr17Factory(),
+    );
+
+    $challenge = $enforcer->process(new ServerRequest('GET', '/premium'), new OkHandler());
+    $paid = $enforcer->process(buildSignedRequest('PAYMENT-SIGNATURE'), new OkHandler());
+
+    expect((string) base64_decode($challenge->getHeaderLine('PAYMENT-REQUIRED'), true))->toContain('"network":"eip155:8453"')
+        ->and($paid->getStatusCode())->toBe(200)
+        ->and($facilitator->verifyCalls()[0]['challenge']->network)->toBe('eip155:8453')
+        ->and(offeredEntry(usdcOffer('base-sepolia'))['network'])->toBe('base-sepolia');
+});
+
+it('does not give a priced resource away through an encoded path', function (PriceTable $prices, string $path): void {
+    $enforcer = PaymentEnforcer::forTesting($prices, new FakeFacilitator(), new Psr17Factory());
+
+    expect($enforcer->process(new ServerRequest('GET', $path), new OkHandler())->getStatusCode())->toBe(402);
+})->with([
+    'static table' => [fn (): PriceTable => new StaticPriceTable(['/premium' => [usdcOffer()]]), '/%70remium'],
+    'static table, encoded key' => [fn (): PriceTable => new StaticPriceTable(['/caf%C3%A9' => [usdcOffer()]]), '/caf%C3%A9'],
+    'regex table' => [function (): PriceTable {
+        $table = new RegexPriceTable();
+        $table->add('#^/premium/#', usdcOffer());
+
+        return $table;
+    }, '/%70remium/1'],
+]);
+
+it('does not sell a page for the price of a broader pattern through an encoded path', function (): void {
+    $table = new RegexPriceTable();
+    $table->add('#^/premium$#', usdcOffer());
+    $table->add('#^/#', usdcOffer(asset: '0x808456652fdb597867f38412077A9182bf77359F'));
+    $enforcer = PaymentEnforcer::forTesting($table, new FakeFacilitator(), new Psr17Factory());
+
+    $challenge = $enforcer->process(new ServerRequest('GET', '/%70remium'), new OkHandler());
+
+    expect((string) base64_decode($challenge->getHeaderLine('PAYMENT-REQUIRED'), true))->toContain('0x036CbD53842c5426634e7929541eC2318f3dCF7e');
+});
+
+it('asks for the price of the exact name that a resourceResolver returns', function (): void {
+    // The Laravel adapter has a price table for one name, and it throws on any other.
+    $prices = new class implements PriceTable {
+        public function challengesFor(string $resource): array
+        {
+            return $resource === '/caf%C3%A9' ? [usdcOffer()] : throw new LogicException('Unknown: ' . $resource);
+        }
+    };
+    $factory = new Psr17Factory();
+    $enforcer = new PaymentEnforcer(
+        priceTable: $prices,
+        facilitator: new FakeFacilitator(),
+        nonceStore: new InMemoryNonceStore(),
+        schemes: ['exact' => new ExactScheme()],
+        responseFactory: $factory,
+        streamFactory: $factory,
+        resourceResolver: static fn (): string => '/caf%C3%A9',
+    );
+
+    expect($enforcer->process(new ServerRequest('GET', '/caf%C3%A9'), new OkHandler())->getStatusCode())->toBe(402);
+});
+
+it('checks the payment against the offer the buyer accepted', function (array $accepted, string $expectedAsset): void {
+    $usdc = usdcOffer();
+    $eurc = usdcOffer(asset: '0x808456652fdb597867f38412077A9182bf77359F', extra: ['name' => 'EURC', 'version' => '2']);
+    $facilitator = new FakeFacilitator();
+    $enforcer = PaymentEnforcer::forTesting(new StaticPriceTable(['/premium' => [$usdc, $eurc]]), $facilitator, new Psr17Factory());
+
+    $request = (new ServerRequest('GET', '/premium'))->withHeader('PAYMENT-SIGNATURE', base64_encode(json_encode([
+        'x402Version' => 2,
+        'accepted' => [...$eurc->toArrayV2(), ...$accepted],
+        'payload' => ['signature' => '0xdead', 'authorization' => [
+            'from' => '0xf', 'to' => $eurc->payTo, 'value' => '10000', 'validAfter' => '0', 'validBefore' => (string) (time() + 60), 'nonce' => '0x1',
+        ]],
+    ], JSON_THROW_ON_ERROR)));
+    $enforcer->process($request, new OkHandler());
+
+    expect($facilitator->verifyCalls()[0]['challenge']->asset)->toBe($expectedAsset);
+})->with([
+    'second offer' => [[], '0x808456652fdb597867f38412077A9182bf77359F'],
+    'second offer, lower-case asset' => [['asset' => '0x808456652fdb597867f38412077a9182bf77359f'], '0x808456652fdb597867f38412077A9182bf77359F'],
+    // Never an offer the server did not make.
+    'invented price' => [['amount' => '1'], '0x036CbD53842c5426634e7929541eC2318f3dCF7e'],
+    'other receiver' => [['payTo' => '0x00000000000000000000000000000000000000aa'], '0x036CbD53842c5426634e7929541eC2318f3dCF7e'],
+]);

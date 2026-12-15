@@ -1,0 +1,259 @@
+<?php
+
+declare(strict_types=1);
+
+use Nyholm\Psr7\Factory\Psr17Factory;
+use Nyholm\Psr7\Response;
+use Psr\Http\Client\ClientInterface;
+use Psr\Http\Message\RequestInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+use X402\Facilitator\CoinbaseFacilitator;
+use X402\Facilitator\VerifyResult;
+use X402\Protocol\PaymentRequired;
+use X402\Replay\InMemoryNonceStore;
+use X402\Replay\InMemoryPendingPaymentStore;
+use X402\Schemes\Evm\ExactScheme;
+use X402\Server\PaymentEnforcer;
+use X402\Server\PaymentResponseCache;
+use X402\Server\StaticPriceTable;
+use X402\Tests\Fixtures\ArrayCache;
+use X402\Tests\Fixtures\FacilitatorAnswer;
+use X402\Tests\Fixtures\SignedRequest;
+
+/**
+ * The facilitator and the page in one, so a test can read the order in which
+ * they ran. The page gives its answers in turn, the last one again and again.
+ */
+final class PaidPage implements ClientInterface, RequestHandlerInterface
+{
+    /** @var list<string> */
+    public array $log = [];
+
+    /** @var list<mixed> */
+    public array $verifications = [];
+
+    /**
+     * @param  list<Response|Throwable>  $answers
+     * @param  list<string>  $settle
+     */
+    public function __construct(private array $answers, private array $settle = [FacilitatorAnswer::SETTLED_TX]) {}
+
+    public function handle(ServerRequestInterface $request): ResponseInterface
+    {
+        $this->log[] = 'page';
+        $this->verifications[] = $request->getAttribute('x402.verify');
+        $answer = count($this->answers) > 1 ? array_shift($this->answers) : $this->answers[0];
+
+        return $answer instanceof Throwable ? throw $answer : $answer;
+    }
+
+    public function sendRequest(RequestInterface $request): ResponseInterface
+    {
+        $endpoint = basename($request->getUri()->getPath());
+        $this->log[] = $endpoint;
+
+        return new Response(200, [], $endpoint === 'verify'
+            ? FacilitatorAnswer::VERIFIED
+            : array_shift($this->settle) ?? throw new RuntimeException('Unexpected settlement'));
+    }
+}
+
+function paidPageEnforcer(PaidPage $page, bool $withStore = true, ?Closure $shouldSettle = null): PaymentEnforcer
+{
+    $factory = new Psr17Factory();
+
+    return new PaymentEnforcer(
+        priceTable: new StaticPriceTable(['/premium' => [
+            new PaymentRequired('exact', 'eip155:84532', '10000', '0x036CbD53842c5426634e7929541eC2318f3dCF7e', '0x000000000000000000000000000000000000beef'),
+        ]]),
+        facilitator: CoinbaseFacilitator::default($page, $factory),
+        nonceStore: new InMemoryNonceStore(),
+        schemes: ['exact' => new ExactScheme()],
+        responseFactory: $factory,
+        streamFactory: $factory,
+        pendingPayments: $withStore ? new InMemoryPendingPaymentStore() : null,
+        shouldSettle: $shouldSettle,
+    );
+}
+
+it('charges after the page ran', function (): void {
+    $page = new PaidPage([new Response(200, [], 'paid content')]);
+    $response = paidPageEnforcer($page)->process(SignedRequest::get(), $page);
+
+    expect($page->log)->toBe(['verify', 'page', 'settle'])
+        ->and((string) $response->getBody())->toBe('paid content')
+        ->and($response->hasHeader('PAYMENT-RESPONSE'))->toBeTrue();
+});
+
+it('does not charge for a page that answers with an error', function (int $status): void {
+    $page = new PaidPage([new Response($status, [], 'sorry')]);
+    $response = paidPageEnforcer($page)->process(SignedRequest::get(), $page);
+
+    expect($page->log)->toBe(['verify', 'page'])
+        ->and($response->getStatusCode())->toBe($status)
+        ->and((string) $response->getBody())->toBe('sorry')
+        ->and($response->hasHeader('PAYMENT-RESPONSE'))->toBeFalse()
+        // A shared cache must not answer other buyers with this error.
+        ->and($response->getHeaderLine('Cache-Control'))->toBe('private');
+})->with([400, 404, 422, 500]);
+
+it('charges for a redirect, which can point to the paid content', function (): void {
+    $page = new PaidPage([new Response(302, ['Location' => 'https://cdn.test/signed'])]);
+
+    expect(paidPageEnforcer($page)->process(SignedRequest::get(), $page)->getStatusCode())->toBe(302)
+        ->and($page->log)->toBe(['verify', 'page', 'settle']);
+});
+
+it('lets the host decide which answers cost money', function (): void {
+    $page = new PaidPage([new Response(302, ['Location' => '/login'])]);
+    $enforcer = paidPageEnforcer($page, shouldSettle: static fn (ResponseInterface $response): bool => $response->getStatusCode() < 300);
+
+    expect($enforcer->process(SignedRequest::get(), $page)->getStatusCode())->toBe(302)
+        ->and($page->log)->toBe(['verify', 'page']);
+});
+
+it('accepts the same payment again after the page failed', function (Response|Throwable $failure): void {
+    $page = new PaidPage([$failure, new Response(200, [], 'paid content')]);
+    $enforcer = paidPageEnforcer($page);
+    $request = SignedRequest::get();
+
+    try {
+        $enforcer->process($request, $page);
+    } catch (LogicException $logicException) {
+        // The host still sees the exception of its own page.
+        expect($logicException)->toBe($failure);
+    }
+
+    expect($page->log)->toBe(['verify', 'page'])
+        ->and((string) $enforcer->process($request, $page)->getBody())->toBe('paid content')
+        ->and($page->log)->toBe(['verify', 'page', 'verify', 'page', 'settle'])
+        ->and($enforcer->process($request, $page)->getStatusCode())->toBe(400);
+})->with([
+    'with an answer' => [new Response(500)],
+    'with an exception' => [new LogicException('page is broken')],
+]);
+
+it('refuses the same payment after the page failed when there is no store', function (): void {
+    $page = new PaidPage([new Response(500)]);
+    $enforcer = paidPageEnforcer($page, withStore: false);
+    $request = SignedRequest::get();
+
+    expect($enforcer->process($request, $page)->getStatusCode())->toBe(500)
+        ->and($enforcer->process($request, $page)->getStatusCode())->toBe(400)
+        ->and($page->log)->toBe(['verify', 'page']);
+});
+
+it('keeps the content back when the settlement fails after the page ran', function (): void {
+    $page = new PaidPage([new Response(200, ['Set-Cookie' => 'a=b', 'Location' => '/secret'], 'paid content')], [FacilitatorAnswer::NONCE_USED]);
+    $response = paidPageEnforcer($page)->process(SignedRequest::get(), $page);
+
+    expect($response->getStatusCode())->toBe(402)
+        ->and((string) $response->getBody())->toBe('')
+        ->and(array_keys($response->getHeaders()))->toBe(['PAYMENT-REQUIRED']);
+});
+
+it('does not run the page again while the settlement is pending', function (): void {
+    $sent = FacilitatorAnswer::SENT_TX;
+    // CoinbaseFacilitator asks twice before it reports a settlement as pending.
+    $page = new PaidPage([new Response(200, [], 'paid content')], [$sent, $sent, $sent, $sent, FacilitatorAnswer::SETTLED_TX]);
+    $enforcer = paidPageEnforcer($page);
+    $request = SignedRequest::get();
+
+    $statuses = array_map(fn (): int => $enforcer->process($request, $page)->getStatusCode(), range(1, 3));
+
+    expect($statuses)->toBe([202, 202, 200])
+        ->and($page->log)->toBe(['verify', 'page', 'settle', 'settle', 'settle', 'settle', 'settle', 'page']);
+});
+
+it('keeps a payment that was charged when the page fails later', function (Response|Throwable $failure): void {
+    $settled = '{"success":true,"transaction":"0xabc","network":"eip155:84532","payer":"0xf","amount":"9000","extensions":{"a":{"b":1}}}';
+    $page = new PaidPage(
+        [new Response(200, [], 'paid content'), $failure, new Response(200, [], 'paid content')],
+        [FacilitatorAnswer::SENT_TX, FacilitatorAnswer::SENT_TX, $settled],
+    );
+    $enforcer = paidPageEnforcer($page);
+    $request = SignedRequest::get();
+    $enforcer->process($request, $page);
+
+    try {
+        // The buyer paid, so the failed page says so too.
+        expect($enforcer->process($request, $page)->hasHeader('PAYMENT-RESPONSE'))->toBeTrue();
+    } catch (LogicException $logicException) {
+        expect($logicException)->toBe($failure);
+    }
+
+    $page->log = [];
+    $response = $enforcer->process($request, $page);
+
+    expect((string) $response->getBody())->toBe('paid content')
+        ->and($page->log)->toBe(['page'])
+        ->and(json_decode((string) base64_decode($response->getHeaderLine('PAYMENT-RESPONSE'), true), true))->toBe([
+            'success' => true,
+            'transaction' => '0xabc',
+            'network' => 'eip155:84532',
+            'payer' => '0xf',
+            'amount' => '9000',
+            'extensions' => ['a' => ['b' => 1]],
+        ])
+        ->and($enforcer->process($request, $page)->getStatusCode())->toBe(400);
+})->with([
+    'with an answer' => [new Response(500)],
+    'with an exception' => [new LogicException('page is broken')],
+]);
+
+it('tells the page who pays, also when the payment is sent again', function (): void {
+    $page = new PaidPage([new Response(200)], [FacilitatorAnswer::SENT_TX, FacilitatorAnswer::SENT_TX, FacilitatorAnswer::SETTLED_TX]);
+    $enforcer = paidPageEnforcer($page);
+    $request = SignedRequest::get();
+
+    $enforcer->process($request, $page);
+    $enforcer->process($request, $page);
+
+    expect($page->verifications)->toEqual([new VerifyResult(true, payer: '0xf'), new VerifyResult(true, payer: '0xf')]);
+});
+
+it('keeps a charged payment while shouldSettle does not accept the page', function (Closure $shouldSettle): void {
+    $page = new PaidPage(
+        [new Response(200, [], 'paid content'), new Response(200, [], 'try again'), new Response(200, [], 'paid content')],
+        [FacilitatorAnswer::SENT_TX, FacilitatorAnswer::SENT_TX, FacilitatorAnswer::SETTLED_TX],
+    );
+    $enforcer = paidPageEnforcer($page, shouldSettle: $shouldSettle);
+    $request = SignedRequest::get();
+    $enforcer->process($request, $page);
+
+    try {
+        $enforcer->process($request, $page);
+    } catch (LogicException) {
+        // A broken shouldSettle must not cost the buyer the payment either.
+    }
+
+    expect((string) $enforcer->process($request, $page)->getBody())->toBe('paid content');
+})->with([
+    'returns false' => [static fn (ResponseInterface $response): bool => (string) $response->getBody() === 'paid content'],
+    'throws' => [static fn (ResponseInterface $response): bool => (string) $response->getBody() === 'paid content' ? true : throw new LogicException('broken')],
+]);
+
+it('does not let PaymentResponseCache keep a page that shouldSettle refused', function (): void {
+    $factory = new Psr17Factory();
+    $page = new PaidPage(
+        [new Response(200, [], 'paid content'), new Response(200, [], 'try again'), new Response(200, [], 'paid content')],
+        [FacilitatorAnswer::SENT_TX, FacilitatorAnswer::SENT_TX, FacilitatorAnswer::SETTLED_TX],
+    );
+    $enforcer = paidPageEnforcer($page, shouldSettle: static fn (ResponseInterface $response): bool => (string) $response->getBody() === 'paid content');
+    $cache = new PaymentResponseCache(new ArrayCache(), $factory, $factory, ['exact' => new ExactScheme()]);
+    $inner = new readonly class ($enforcer, $page) implements RequestHandlerInterface {
+        public function __construct(private PaymentEnforcer $enforcer, private PaidPage $page) {}
+
+        public function handle(ServerRequestInterface $request): ResponseInterface
+        {
+            return $this->enforcer->process($request, $this->page);
+        }
+    };
+    $request = SignedRequest::get();
+
+    $bodies = array_map(fn (): string => (string) $cache->process($request, $inner)->getBody(), range(1, 4));
+
+    expect(array_slice($bodies, 1))->toBe(['try again', 'paid content', 'paid content']);
+});

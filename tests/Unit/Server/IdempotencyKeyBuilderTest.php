@@ -19,7 +19,9 @@ it('builds a deterministic key for the same inputs', function (): void {
     );
 
     expect($first)->toBe($second)
-        ->and($first)->toStartWith('x402:idem:');
+        ->and($first)->toStartWith('x402_idem_')
+        // PSR-16 reserves {}()/\@: and strict stores throw on them.
+        ->and($first)->toMatch('/^[A-Za-z0-9_.]+$/');
 });
 
 it('lowercases from and nonce so checksummed input does not collide', function (): void {
