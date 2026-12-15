@@ -5,6 +5,49 @@ All notable changes to `php-x402` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.9.0 - 2026-12-15
+
+<!-- verified-sha: 01dd3fb48b0fe78677e3011ff9c2dbe4d86c7f73 -->
+
+## Breaking
+
+- Migration steps for every item below: [`UPGRADING.md`](https://github.com/SanderMuller/php-x402/blob/main/UPGRADING.md#from-08x-to-090).
+- Raised the minimum PHP version to 8.4. 0.8.x runs on PHP 8.2 or later.
+- `PaymentEnforcer` now settles after your handler succeeds. The buyer is not charged when the handler throws or answers with 400 or higher. The handler runs before the payment is settled, so move work that cannot be undone to `SettleSucceeded`. The `x402.settle` request attribute is gone:
+  ```php
+  // before
+  $payer = $request->getAttribute('x402.settle')->payer;
+  // after
+  $payer = $request->getAttribute('x402.verify')->payer;
+  ```
+- `PaymentEnforcer`, `CoinbaseFacilitator` and `PaymentResponseCacheOptions` now default to protocol v2. To stay on v1, pass `version: Version::V1` to all of them and use v1 network names such as `base-sepolia`.
+- `PayingClient` now pays at most $1 per payment, and only in the USDC contracts of `NetworkRegistry`. Pass `SpendingLimits` to change this. It throws `NoPayableOfferException` when no offer fits.
+- `AuthorizationSigner::sign()` now returns `validAfter` and `validBefore` as decimal strings.
+- `AuthorizationSigner`, `Permit2Signer` and `UptoSigner` now throw `InvalidArgumentException` for a private key that is not 32 bytes of hex.
+- Changed the default cache key prefixes of `PaymentResponseCache`, `IdempotencyKeyBuilder` and `Psr16NonceStore`. Entries from 0.8.x are not found, so a buyer who retries during the deploy can pay twice. Deploy when few payments come in.
+
+## Added
+
+- Added a `pendingPayments` store to `PaymentEnforcer`, so a buyer can send an unfinished payment again.
+- Added `ChallengeSigner`, which answers a 402 for any HTTP client.
+- Added `shouldSettle` to `PaymentEnforcer`, to decide which responses cost money.
+- Added `settlement_pending` support: the buyer gets a 202 with the transaction instead of a 402.
+
+## Changed
+
+- Offers now include the token's EIP-712 domain for known USDC contracts.
+- Payments are now checked against the offer in their `accepted` field.
+- HEAD requests on a paid resource now get a 402 and are never charged.
+- Paid responses now get `Cache-Control: private` when they have no `Cache-Control`.
+
+## Fixed
+
+- Fixed paid pages served without payment through an encoded path. When the router decodes paths, a request for `/%70remium` got the content of `/premium` for free, or for the price of a broader `RegexPriceTable` pattern. Affects 0.1.0–0.8.0, all installs that price by path (the default).
+- Fixed `Psr16NonceStore` and `PaymentResponseCache` failing on caches that enforce the PSR-16 key rules.
+- Fixed `PriceParser` accepting an amount with a trailing newline.
+
+**Full changelog:** https://github.com/SanderMuller/php-x402/compare/0.8.0...0.9.0
+
 ## 0.8.0 - 2026-05-10
 
 ### What's new
