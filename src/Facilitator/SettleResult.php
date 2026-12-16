@@ -99,13 +99,17 @@ final readonly class SettleResult
      * A transaction that was sent is public. Somebody else can copy the
      * authorization from it and submit it first. The transfer then goes
      * through, and the transaction of the facilitator fails.
+     *
+     * A failure without a reason says nothing about the transfer, so it counts
+     * as "may have been charged" too.
      */
     public function mayHaveCharged(): bool
     {
         return $this->success
             || $this->isPending()
             || $this->transaction !== ''
-            || preg_match(self::UNCLEAR_REASONS, $this->errorReason ?? '') === 1;
+            || in_array($this->errorReason, [null, ''], true)
+            || preg_match(self::UNCLEAR_REASONS, $this->errorReason) === 1;
     }
 
     /**

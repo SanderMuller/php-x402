@@ -79,7 +79,8 @@ it('tells whether the buyer may have been charged', function (SettleResult $resu
     'settled' => [new SettleResult(true, '0xtx', 'eip155:8453', '0xpayer'), true],
     'pending' => [SettleResult::pending('tracker-abc', 'eip155:8453'), true],
     'failed transaction' => [new SettleResult(false, '0xtx', 'eip155:8453', '0xpayer', 'invalid_exact_evm_transfer_event_mismatch'), true],
-    'no reason' => [new SettleResult(false, '', 'eip155:8453', '0xpayer'), false],
+    'no reason' => [new SettleResult(false, '', 'eip155:8453', '0xpayer'), true],
+    'empty reason' => [new SettleResult(false, '', 'eip155:8453', '0xpayer', ''), true],
 ]);
 
 it('reads from the reason whether the buyer may have been charged', function (string $reason, bool $mayHaveCharged): void {
