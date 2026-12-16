@@ -5,6 +5,29 @@ All notable changes to `php-x402` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.9.4 - 2026-12-16
+
+<!-- verified-sha: d0eb64cb467b9e53671159952fab0a8669a69e0a -->
+
+## Breaking
+
+- `PaymentResponseCache` does nothing on protocol v1 any more, because v1 has no place for the new token. A v1 payment that is sent again gets a 400. Move to v2 to keep the cache. See [UPGRADING.md](https://github.com/SanderMuller/php-x402/blob/main/UPGRADING.md#from-093-to-094).
+
+## Added
+
+- Added `SettleResult::mayHaveCharged()`.
+
+## Changed
+
+- A failed settlement now answers 400 instead of 402 when the buyer may have been charged.
+- `PayingClient` and `ChallengeSigner` now send `extensions` back. Upgrade buyers too: older versions get a 400 instead of the cached answer.
+
+## Fixed
+
+- Fixed a security problem: somebody could copy a settled payment from the blockchain and get the cached answer of the buyer without paying. The query and the body of the buyer were not needed. Affects servers with `PaymentResponseCache` from 0.2.0 to 0.9.3. Servers with a `pendingPayments` store (0.9.0 to 0.9.3) are affected while a settlement is pending. If you build keys with `IdempotencyKeyBuilder`, add the new `X402\Extensions\RetryToken` to them.
+
+**Full changelog:** https://github.com/SanderMuller/php-x402/compare/0.9.3...0.9.4
+
 ## 0.9.3 - 2026-12-16
 
 <!-- verified-sha: c357e2afc93f26054725c09858ff4ba3ece3a275 -->
