@@ -386,13 +386,18 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
 
         $this->logger->warning('x402: settlement failed', ['reason' => $settle->errorReason]);
 
+        $reason = $settle->errorReason ?? 'Settlement failed.';
+        $mayHaveCharged = $payment->isAnswerLost || $settle->mayHaveCharged();
+
         return $this->challenge(
             $challenges,
-            $settle->errorReason ?? 'Settlement failed.',
-            // Clients answer a 402 with a new payment. After a lost answer the
-            // buyer may have been charged, even when this attempt names a failed
-            // transaction: the facilitator can send one for each attempt.
-            statusCode: $payment->isAnswerLost ? 400 : 402,
+            $mayHaveCharged ? sprintf(
+                '%s: payer %s may have been charged. Check on chain before you pay again.',
+                rtrim($reason, '.'),
+                $settle->payer === '' ? $payment->payer ?? 'unknown' : $settle->payer,
+            ) : $reason,
+            // Clients answer a 402 with a new payment.
+            statusCode: $mayHaveCharged ? 400 : 402,
             fallbackResource: (string) $request->getUri(),
         );
     }

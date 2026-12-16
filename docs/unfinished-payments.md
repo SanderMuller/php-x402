@@ -6,7 +6,7 @@ With a `pendingPayments` store, `PaymentEnforcer` lets a buyer send the same pay
 
 | What happened | Answer | Same payment sent again |
 |---|---|---|
-| Settlement pending | 202, with the transaction in the body and in `PAYMENT-RESPONSE` | 200 when the transaction confirmed, 202 while that is not known, 402 when it failed |
+| Settlement pending | 202, with the transaction in the body and in `PAYMENT-RESPONSE` | 200 when the transaction confirmed, 202 while that is not known, 400 when it failed |
 | Facilitator failed | The `FacilitatorException` reaches your error handler | Verified or settled again. 400 when that fails and the buyer may already have paid |
 | Your handler failed | Its own answer or exception. The buyer is not charged | Verified again, and settled when your handler succeeds |
 
@@ -21,6 +21,7 @@ A pending payment is already public on chain. When the client sent the `extensio
 Set the timeout of the facilitator's HTTP client longer than a settlement takes. In these cases a buyer can be charged without getting the content, so check the transaction on chain before you refund:
 
 - The facilitator settled after your client gave up. The second attempt gets a 400 with the facilitator's reason, not a 402, so clients do not pay again by themselves. After an earlier 202 it stays a 202, until the hour is over.
+- Somebody copied the payment from the facilitator's transaction and submitted it first. The buyer is charged, and the facilitator reports a failed transaction or a used nonce. The buyer gets a 400 that names the payer. A 402 only follows when the facilitator refused the payment before it sent a transaction.
 - The worker was killed during the settlement. The second attempt gets a 400 that names the payer and the nonce, so both sides can find the payment on chain.
 - The connection was lost after the settlement, or the buyer sent the payment again while the first request was still running. The second attempt gets a 400. With [`PaymentResponseCache`](../README.md#response-cache-idempotency), the buyer gets the content by sending the payment again when the first request is done.
 - Your handler failed after a payment that was pending or unanswered before. The buyer can send the same payment again and is not charged twice, until the hour is over.

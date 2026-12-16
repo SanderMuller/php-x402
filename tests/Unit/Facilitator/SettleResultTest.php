@@ -72,3 +72,29 @@ it('allows success=true with empty-string tracker (no programming-error signal)'
 it('throws when SettleResult::pending() called with empty tracker', function (): void {
     SettleResult::pending('', 'eip155:8453');
 })->throws(InvalidArgumentException::class, 'non-empty tracker');
+
+it('tells whether the buyer may have been charged', function (SettleResult $result, bool $mayHaveCharged): void {
+    expect($result->mayHaveCharged())->toBe($mayHaveCharged);
+})->with([
+    'settled' => [new SettleResult(true, '0xtx', 'eip155:8453', '0xpayer'), true],
+    'pending' => [SettleResult::pending('tracker-abc', 'eip155:8453'), true],
+    'failed transaction' => [new SettleResult(false, '0xtx', 'eip155:8453', '0xpayer', 'invalid_exact_evm_transfer_event_mismatch'), true],
+    'no reason' => [new SettleResult(false, '', 'eip155:8453', '0xpayer'), false],
+]);
+
+it('reads from the reason whether the buyer may have been charged', function (string $reason, bool $mayHaveCharged): void {
+    expect(new SettleResult(false, '', 'eip155:8453', '0xpayer', $reason)->mayHaveCharged())->toBe($mayHaveCharged);
+})->with([
+    ['invalid_exact_evm_nonce_already_used', true],
+    ['invalid_exact_evm_transaction_failed', true],
+    ['invalid_exact_evm_failed_to_execute_transfer', true],
+    ['invalid_transaction_state', true],
+    ['unexpected_settle_error', true],
+    ['settle_exact_failed_onchain', true],
+    ['settle_exact_evm_transaction_confirmation_timed_out', true],
+    ['insufficient_funds', false],
+    ['invalid_exact_evm_insufficient_balance', false],
+    ['invalid_exact_evm_payload_signature', false],
+    ['invalid_exact_evm_payload_authorization_valid_before', false],
+    ['invalid_exact_svm_payload_transaction_simulation_failed', false],
+]);

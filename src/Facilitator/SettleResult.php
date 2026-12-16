@@ -26,6 +26,13 @@ use X402\Errors\ErrorReason;
 final readonly class SettleResult
 {
     /**
+     * Reasons that leave open whether the transfer went through: the nonce is
+     * used, or sending or confirming the transaction failed. From the official
+     * TypeScript, Python and Go facilitators and the CDP API.
+     */
+    private const string UNCLEAR_REASONS = '/nonce|^settle_|^unexpected_|transaction_failed|transaction_state|execute_transfer/i';
+
+    /**
      * @param  array<string, mixed>|null  $extensions  v2 extension payloads echoed by the facilitator.
      */
     public function __construct(
@@ -84,6 +91,21 @@ final readonly class SettleResult
     public function isPending(): bool
     {
         return ! $this->success && $this->tracker !== null && $this->tracker !== '';
+    }
+
+    /**
+     * Whether the buyer may have been charged, also when the settlement failed.
+     *
+     * A transaction that was sent is public. Somebody else can copy the
+     * authorization from it and submit it first. The transfer then goes
+     * through, and the transaction of the facilitator fails.
+     */
+    public function mayHaveCharged(): bool
+    {
+        return $this->success
+            || $this->isPending()
+            || $this->transaction !== ''
+            || preg_match(self::UNCLEAR_REASONS, $this->errorReason ?? '') === 1;
     }
 
     /**

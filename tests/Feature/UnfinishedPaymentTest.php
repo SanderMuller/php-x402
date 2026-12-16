@@ -152,17 +152,31 @@ it('keeps answering 202 when a later failure is not about the same transaction',
         ->and($enforcer->process($request, new CountedContent())->getStatusCode())->toBe(200);
 });
 
-it('asks for a new payment when the transaction itself failed', function (): void {
+it('does not ask for a new payment when the transaction itself failed', function (): void {
     $enforcer = resendEnforcer(endpointScript([FacilitatorAnswer::SENT_TX, FacilitatorAnswer::SENT_TX, FacilitatorAnswer::REVERTED_TX]), new InMemoryPendingPaymentStore());
     $request = SignedRequest::get();
 
     $enforcer->process($request, new CountedContent());
     $second = $enforcer->process($request, new CountedContent());
 
-    expect($second->getStatusCode())->toBe(402)
-        ->and($second->hasHeader('PAYMENT-REQUIRED'))->toBeTrue()
+    expect($second->getStatusCode())->toBe(400)
+        ->and((string) base64_decode($second->getHeaderLine('PAYMENT-REQUIRED'), true))->toContain('transaction_failed: payer 0xf may have been charged.')
         ->and($enforcer->process($request, new CountedContent())->getStatusCode())->toBe(400);
 });
+
+it('asks for a new payment only when the buyer was not charged', function (string $answer, int $status): void {
+    // Somebody can copy the payment from the transaction and submit it first.
+    // The buyer is then charged, and the facilitator reports a failure.
+    $content = new CountedContent();
+    $response = resendEnforcer(endpointScript([$answer]), new InMemoryPendingPaymentStore())->process(SignedRequest::get(), $content);
+
+    expect($response->getStatusCode())->toBe($status)
+        ->and((string) $response->getBody())->not->toContain('paid content');
+})->with([
+    'transaction failed' => [FacilitatorAnswer::REVERTED_TX, 400],
+    'nonce used' => [FacilitatorAnswer::NONCE_USED, 400],
+    'refused before it was sent' => [FacilitatorAnswer::REFUSED, 402],
+]);
 
 it('does not let a pending payment buy another resource', function (): void {
     $http = endpointScript([FacilitatorAnswer::SENT_TX, FacilitatorAnswer::SENT_TX, FacilitatorAnswer::SETTLED_TX]);
@@ -296,7 +310,7 @@ it('never asks for a new payment after a lost answer, whatever transaction fails
 ]);
 
 it('asks for a new payment when only the verify answer was lost', function (): void {
-    $enforcer = resendEnforcer(endpointScript([FacilitatorAnswer::REVERTED_TX], [new Response(504), FacilitatorAnswer::VERIFIED]), new InMemoryPendingPaymentStore());
+    $enforcer = resendEnforcer(endpointScript([FacilitatorAnswer::REFUSED], [new Response(504), FacilitatorAnswer::VERIFIED]), new InMemoryPendingPaymentStore());
     $request = SignedRequest::get();
 
     expect(fn (): ResponseInterface => $enforcer->process($request, new CountedContent()))->toThrow(FacilitatorException::class)

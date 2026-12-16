@@ -166,7 +166,7 @@ it('refuses the same payment after the page failed when there is no store', func
 });
 
 it('keeps the content back when the settlement fails after the page ran', function (): void {
-    $page = new PaidPage([new Response(200, ['Set-Cookie' => 'a=b', 'Location' => '/secret'], 'paid content')], [FacilitatorAnswer::NONCE_USED]);
+    $page = new PaidPage([new Response(200, ['Set-Cookie' => 'a=b', 'Location' => '/secret'], 'paid content')], [FacilitatorAnswer::REFUSED]);
     $response = paidPageEnforcer($page)->process(SignedRequest::get(), $page);
 
     expect($response->getStatusCode())->toBe(402)
