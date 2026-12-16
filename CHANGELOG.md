@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Fixed
 
-- Fixed a security problem: somebody could copy a settled payment from the blockchain and get the cached answer of the buyer without paying. The query and the body of the buyer were not needed. Affects servers with `PaymentResponseCache` from 0.2.0 to 0.9.3. Servers with a `pendingPayments` store (0.9.0 to 0.9.3) are affected while a settlement is pending. If you build keys with `IdempotencyKeyBuilder`, add the new `X402\Extensions\RetryToken` to them.
+- Fixed a security problem: somebody could copy a settled payment from the blockchain and get the cached answer of the buyer without paying. The query and the body of the buyer were not needed. Affects servers with `PaymentResponseCache` from 0.2.0 to 0.9.3. Servers with a `pendingPayments` store (0.9.0 to 0.9.3) are affected while a settlement is pending. If you build keys with `IdempotencyKeyBuilder`, add the new `X402\Extensions\RetryToken` to them. See [GHSA-xqqc-j8xm-8fcp](https://github.com/SanderMuller/php-x402/security/advisories/GHSA-xqqc-j8xm-8fcp).
 
 **Full changelog:** https://github.com/SanderMuller/php-x402/compare/0.9.3...0.9.4
 
