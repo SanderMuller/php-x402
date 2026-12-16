@@ -5,6 +5,24 @@ All notable changes to `php-x402` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.9.1 - 2026-12-16
+
+<!-- verified-sha: 5f9a5f06178b39f3dd75c84107abbbe8d69d3a59 -->
+
+## Changed
+
+- `PaymentEnforcer` now answers 400 to a payment that is valid for more than 30 days, unless the `maxTimeoutSeconds` of the offer is longer. Nobody is charged. Sign test payments with a nearby `validBefore`, not `9999999999`.
+- `PayingClient` and `ChallengeSigner` now refuse an offer with a `maxTimeoutSeconds` above 86400 (one day), also with `SpendingLimits::none()`. Keep your own offers at one day or below.
+- `PaymentResponseCache` no longer caches a page when eight times its size does not fit in the free memory. The buyer gets the page, but sending the same payment again gives a 400. Raise `memory_limit` to cache larger pages.
+
+## Fixed
+
+- Fixed buyers who paid and got an error because `PaymentResponseCache` could not store the page.
+- Fixed buyers who paid and got an error because caching a large page used up the memory.
+- Fixed a payment with an extreme expiry date passing the replay check more than once on some caches, such as Laravel's `file` store.
+
+**Full changelog:** https://github.com/SanderMuller/php-x402/compare/0.9.0...0.9.1
+
 ## 0.9.0 - 2026-12-15
 
 <!-- verified-sha: 01dd3fb48b0fe78677e3011ff9c2dbe4d86c7f73 -->
