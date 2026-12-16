@@ -74,26 +74,26 @@ it('rejects authorization to wrong recipient', function (): void {
     );
 })->throws(InvalidPaymentException::class, 'payTo');
 
-it('rejects amount over maxAmountRequired', function (): void {
+it('rejects any value other than the amount of the offer', function (string $value): void {
     (new ExactScheme())->verifyShape(
         signature([
             'from' => '0xabc',
             'to' => '0x000000000000000000000000000000000000beef',
-            'value' => '10001',
+            'value' => $value,
             'validAfter' => 0,
             'validBefore' => time() + 60,
             'nonce' => '0x' . str_repeat('0', 64),
         ]),
         challenge('10000'),
     );
-})->throws(InvalidPaymentException::class, 'exceeds amount');
+})->with(['9999', '10001', '1', '0'])->throws(InvalidPaymentException::class, 'does not equal the amount');
 
 it('rejects expired authorization', function (): void {
     (new ExactScheme())->verifyShape(
         signature([
             'from' => '0xabc',
             'to' => '0x000000000000000000000000000000000000beef',
-            'value' => '1',
+            'value' => '10000',
             'validAfter' => 0,
             'validBefore' => time() - 1,
             'nonce' => '0x' . str_repeat('0', 64),

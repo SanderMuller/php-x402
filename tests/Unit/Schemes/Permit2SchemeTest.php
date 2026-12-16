@@ -77,12 +77,12 @@ it('rejects token mismatch', function (): void {
     );
 })->throws(InvalidPaymentException::class, 'token');
 
-it('rejects amount over challenge', function (): void {
+it('rejects any amount other than the amount of the offer', function (string $amount): void {
     (new Permit2Scheme())->verifyShape(
-        permit2Signature(['permitted' => ['token' => '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 'amount' => '99999999']]),
+        permit2Signature(['permitted' => ['token' => '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 'amount' => $amount]]),
         permit2Challenge(),
     );
-})->throws(InvalidPaymentException::class, 'amount');
+})->with(['9999', '10001', '1', '0'])->throws(InvalidPaymentException::class, 'does not equal the amount');
 
 it('rejects witness.to mismatch', function (): void {
     (new Permit2Scheme())->verifyShape(

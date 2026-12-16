@@ -79,13 +79,13 @@ function endpointScript(array $settle, array $verify = [FacilitatorAnswer::VERIF
     return new EndpointScript(['verify' => $toResponses($verify), 'settle' => $toResponses($settle)]);
 }
 
-function resendEnforcer(ClientInterface|FacilitatorClient $facilitator, ?PendingPaymentStoreContract $store, ?Closure $onOutcome = null): PaymentEnforcer
+function resendEnforcer(ClientInterface|FacilitatorClient $facilitator, ?PendingPaymentStoreContract $store, ?Closure $onOutcome = null, ?StaticPriceTable $prices = null): PaymentEnforcer
 {
     $factory = new Psr17Factory();
     $offer = new PaymentRequired('exact', 'eip155:84532', '10000', '0x036CbD53842c5426634e7929541eC2318f3dCF7e', '0x000000000000000000000000000000000000beef');
 
     return new PaymentEnforcer(
-        priceTable: new StaticPriceTable(['/premium' => [$offer], '/other' => [$offer]]),
+        priceTable: $prices ?? new StaticPriceTable(['/premium' => [$offer], '/other' => [$offer]]),
         facilitator: new DispatchingFacilitator(
             $facilitator instanceof ClientInterface ? CoinbaseFacilitator::default($facilitator, $factory) : $facilitator,
             $onOutcome,
@@ -425,4 +425,17 @@ it('tells the page who pays when only the verification named the payer', functio
     expect(fn (): ResponseInterface => $enforcer->process($request, $page))->toThrow(FacilitatorException::class)
         ->and($enforcer->process($request, $page)->getStatusCode())->toBe(200)
         ->and($page->payers)->toBe(['0xf', '0xf']);
+});
+
+it('delivers a payment that was sent to settle before the price changed', function (): void {
+    $offer = static fn (string $amount): PaymentRequired => new PaymentRequired('exact', 'eip155:84532', $amount, '0x036CbD53842c5426634e7929541eC2318f3dCF7e', '0x000000000000000000000000000000000000beef');
+    $prices = new StaticPriceTable(['/premium' => [$offer('10000')]]);
+    $http = endpointScript([FacilitatorAnswer::SENT_TX, FacilitatorAnswer::SENT_TX, FacilitatorAnswer::SETTLED_TX]);
+    $enforcer = resendEnforcer($http, new InMemoryPendingPaymentStore(), prices: $prices);
+    $enforcer->process(SignedRequest::get(), new CountedContent());
+
+    $prices->set('/premium', $offer('20000'));
+
+    expect($enforcer->process(SignedRequest::get(), new CountedContent())->getStatusCode())->toBe(200)
+        ->and($enforcer->process(SignedRequest::get(nonce: '0x2'), new CountedContent())->getStatusCode())->toBe(400);
 });

@@ -206,8 +206,10 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
             $payment = $this->takeUnfinished($resendKey) ?? UnfinishedPayment::start();
 
             // A submitted payment passed this before. By now it may have
-            // expired, while its transaction can still confirm.
+            // expired, or the price may have changed, while its transaction
+            // can still confirm.
             if (! $payment->isSubmitted()) {
+                $this->guardOffer($signature, $challenge);
                 $scheme->verifyShape($signature, $challenge);
             }
 
@@ -652,7 +654,7 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
     /**
      * The offer this payment is for. With several offers on one network, for
      * example USDC and EURC, the v2 `accepted` echo says which one. Without
-     * a full match the first one is used, and the facilitator decides.
+     * a full match it is the first one, and `guardOffer()` decides.
      *
      * @param  list<PaymentRequired>  $challenges
      */
@@ -677,6 +679,20 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
                 $signature->network,
             ),
         );
+    }
+
+    /**
+     * A v2 payment says which offer it accepts. The facilitator gets our offer,
+     * so do not depend on it to notice that the buyer accepted another one.
+     */
+    private function guardOffer(PaymentSignature $signature, PaymentRequired $offer): void
+    {
+        if ($signature->accepted instanceof PaymentRequired && ! $this->isSameOffer($offer, $signature->accepted)) {
+            throw InvalidPaymentException::with(
+                ErrorReason::InvalidPaymentRequirements,
+                'The accepted offer is not an offer for this page: the amount, asset or payTo is different.',
+            );
+        }
     }
 
     private function isSameOffer(PaymentRequired $offer, PaymentRequired $accepted): bool

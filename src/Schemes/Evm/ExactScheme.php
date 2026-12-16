@@ -89,10 +89,10 @@ final readonly class ExactScheme implements ReplayKeyExtractor, SchemeContract
             );
         }
 
-        if (DecimalCompare::compare($value, $challenge->amount) > 0) {
+        if (DecimalCompare::compare($value, $challenge->amount) !== 0) {
             throw InvalidPaymentException::with(
                 ErrorReason::InvalidExactEvmAuthValueMismatch,
-                'Authorization "value" exceeds amount.',
+                'Authorization "value" does not equal the amount of the offer.',
             );
         }
 

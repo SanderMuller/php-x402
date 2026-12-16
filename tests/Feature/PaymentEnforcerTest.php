@@ -821,9 +821,30 @@ it('checks the payment against the offer the buyer accepted', function (array $a
 })->with([
     'second offer' => [[], '0x808456652fdb597867f38412077A9182bf77359F'],
     'second offer, lower-case asset' => [['asset' => '0x808456652fdb597867f38412077a9182bf77359f'], '0x808456652fdb597867f38412077A9182bf77359F'],
-    // Never an offer the server did not make.
-    'invented price' => [['amount' => '1'], '0x036CbD53842c5426634e7929541eC2318f3dCF7e'],
-    'other receiver' => [['payTo' => '0x00000000000000000000000000000000000000aa'], '0x036CbD53842c5426634e7929541eC2318f3dCF7e'],
+]);
+
+it('refuses a payment for another offer before the facilitator sees it', function (array $accepted, string $value): void {
+    $facilitator = new FakeFacilitator();
+    $enforcer = PaymentEnforcer::forTesting(new StaticPriceTable(['/premium' => [usdcOffer()]]), $facilitator, new Psr17Factory());
+    $request = static fn (array $accepted, string $value): ServerRequestInterface => (new ServerRequest('GET', '/premium'))
+        ->withHeader('PAYMENT-SIGNATURE', base64_encode(json_encode([
+            'x402Version' => 2,
+            'accepted' => [...usdcOffer()->toArrayV2(), ...$accepted],
+            'payload' => ['signature' => '0xdead', 'authorization' => [
+                'from' => '0xf', 'to' => usdcOffer()->payTo, 'value' => $value, 'validAfter' => '0', 'validBefore' => (string) (time() + 60), 'nonce' => '0x1',
+            ]],
+        ], JSON_THROW_ON_ERROR)));
+
+    expect($enforcer->process($request($accepted, $value), new OkHandler())->getStatusCode())->toBe(400)
+        ->and($facilitator->verifyCalls())->toBe([])
+        // The nonce is still free.
+        ->and($enforcer->process($request([], '10000'), new OkHandler())->getStatusCode())->toBe(200);
+})->with([
+    'offer of a cheaper page' => [['amount' => '1'], '1'],
+    'signed below the price' => [[], '9999'],
+    'invented price' => [['amount' => '1'], '10000'],
+    'other receiver' => [['payTo' => '0x00000000000000000000000000000000000000aa'], '10000'],
+    'other token' => [['asset' => '0x808456652fdb597867f38412077A9182bf77359F'], '10000'],
 ]);
 
 function lifetimeEnforcer(FakeFacilitator $facilitator, ArrayCache $nonces, int $maxTimeoutSeconds = 60): PaymentEnforcer

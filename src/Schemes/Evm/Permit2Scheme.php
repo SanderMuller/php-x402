@@ -23,7 +23,7 @@ use X402\Support\JsonReader;
  *   - Validates Permit2Authorization payload shape
  *   - Confirms `spender == X402_EXACT_PERMIT2_PROXY` (CREATE2 same on every EVM chain)
  *   - Confirms `permitted.token` matches challenge `asset`
- *   - Confirms `permitted.amount` ≤ challenge `amount`
+ *   - Confirms `permitted.amount` equals challenge `amount`
  *   - Confirms `witness.to` matches challenge `payTo`
  *   - Time-window enforcement via `witness.validAfter` + `permit.deadline`
  *
@@ -120,10 +120,10 @@ final class Permit2Scheme implements ReplayKeyExtractor, SchemeContract
             );
         }
 
-        if (DecimalCompare::compare($amount, $challenge->amount) > 0) {
+        if (DecimalCompare::compare($amount, $challenge->amount) !== 0) {
             throw InvalidPaymentException::with(
                 ErrorReason::InvalidExactEvmAuthValueMismatch,
-                'Permit2 permitted.amount exceeds challenge amount.',
+                'Permit2 permitted.amount does not equal the amount of the offer.',
             );
         }
 
