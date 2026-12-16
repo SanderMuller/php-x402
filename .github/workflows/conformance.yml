@@ -1,0 +1,45 @@
+name: conformance
+
+permissions:
+  contents: read
+
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'tests/Conformance/**'
+      - '.github/workflows/conformance.yml'
+      - 'composer.json'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'tests/Conformance/**'
+      - '.github/workflows/conformance.yml'
+      - 'composer.json'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: dom, curl, libxml, mbstring, zip, gmp
+          coverage: none
+
+      - name: Install dependencies
+        run: composer update --prefer-stable --prefer-dist --no-interaction
+
+      - name: Run the x402-conformance probe
+        run: tests/Conformance/run.sh

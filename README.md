@@ -264,6 +264,7 @@ $facilitator = new DispatchingFacilitator(
 composer test          # vendor/bin/pest
 composer qa            # rector + pint + phpstan (auto-fix variants)
 composer ci            # all gates in --dry-run mode (suitable for CI / pre-push)
+tests/Conformance/run.sh  # x402-conformance probe, needs Node 20 and jq
 ```
 
 For adopter integration tests, the `X402\Testing` namespace ships:

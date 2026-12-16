@@ -46,6 +46,7 @@ gaps in commit messages.
 | 0.8.1   | Price lookup by the decoded path (security fix, backport of 0.9.0) |
 | 0.9.0   | Settle after the page succeeds, protocol v2 by default, `X402\Client\SpendingLimits` and `ChallengeSigner`, `pendingPayments` store (finish a payment by sending it again), PHP 8.4 minimum |
 | 0.9.1   | A failed response-cache write no longer costs the buyer the page, limits on how long a payment stays valid |
+| 0.9.2   | The signed amount must equal the price, a refused replay names the payment, x402-conformance probe in CI |
 
 ---
 
