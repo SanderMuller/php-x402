@@ -600,7 +600,12 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
                 ->withBody($this->streamFactory->createStream($payload));
         }
 
-        return $response;
+        // A refused payment says why without decoding the header.
+        return $statusCode === 400
+            ? $response
+                ->withHeader('Content-Type', 'application/json')
+                ->withBody($this->streamFactory->createStream(json_encode(['error' => $reason], JSON_THROW_ON_ERROR)))
+            : $response;
     }
 
     /**
@@ -752,7 +757,13 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
         if (! $this->nonceStore->claim($signature->network, $key['from'], $key['nonce'], $ttl)) {
             throw InvalidPaymentException::with(
                 ErrorReason::ReplayAttempt,
-                'Nonce already used (replay attempt).',
+                // The server can have crashed during the settlement, so nobody
+                // here knows whether the buyer was charged.
+                sprintf(
+                    'Nonce already used (replay attempt). Payer %s, nonce %s: check on chain whether it was charged before you pay again.',
+                    $key['from'],
+                    $key['nonce'],
+                ),
             );
         }
     }

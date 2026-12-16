@@ -19,7 +19,7 @@ The content is delivered once. Solana, Stellar and ERC-7710 payments have no non
 Set the timeout of the facilitator's HTTP client longer than a settlement takes. In these cases a buyer can be charged without getting the content, so check the transaction on chain before you refund:
 
 - The facilitator settled after your client gave up. The second attempt gets a 400 with the facilitator's reason, not a 402, so clients do not pay again by themselves. After an earlier 202 it stays a 202, until the hour is over.
-- The worker was killed during the settlement. The second attempt gets a 400.
+- The worker was killed during the settlement. The second attempt gets a 400 that names the payer and the nonce, so both sides can find the payment on chain.
 - The connection was lost after the settlement, or the buyer sent the payment again while the first request was still running. The second attempt gets a 400. With [`PaymentResponseCache`](../README.md#response-cache-idempotency), the buyer gets the content by sending the payment again when the first request is done.
 - Your handler failed after a payment that was pending or unanswered before. The buyer can send the same payment again and is not charged twice, until the hour is over.
 

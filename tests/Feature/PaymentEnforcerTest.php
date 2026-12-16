@@ -847,6 +847,18 @@ it('refuses a payment for another offer before the facilitator sees it', functio
     'other token' => [['asset' => '0x808456652fdb597867f38412077A9182bf77359F'], '10000'],
 ]);
 
+it('names a payment that was used before, so it can be found on chain', function (): void {
+    $enforcer = lifetimeEnforcer(new FakeFacilitator(), new ArrayCache());
+    $enforcer->process(SignedRequest::get(nonce: '0xabc123'), new OkHandler());
+
+    $response = $enforcer->process(SignedRequest::get(nonce: '0xabc123'), new OkHandler());
+
+    expect($response->getStatusCode())->toBe(400)
+        ->and($response->getHeaderLine('Content-Type'))->toBe('application/json')
+        ->and((string) $response->getBody())->toContain('Payer 0xf, nonce 0xabc123')
+        ->and((string) base64_decode($response->getHeaderLine('PAYMENT-REQUIRED'), true))->toContain('Payer 0xf, nonce 0xabc123');
+});
+
 function lifetimeEnforcer(FakeFacilitator $facilitator, ArrayCache $nonces, int $maxTimeoutSeconds = 60): PaymentEnforcer
 {
     $factory = new Psr17Factory();
