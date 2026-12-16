@@ -5,6 +5,26 @@ All notable changes to `php-x402` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.9.2 - 2026-12-16
+
+<!-- verified-sha: 962004bed130585b48e830626a7fa08dce67cc85 -->
+
+## Changed
+
+- `PaymentEnforcer` now answers 400 to a v2 payment whose `accepted` offer has another amount, asset or `payTo` than yours.
+- A refused replay now names the payer and the nonce, so both sides can find the payment on chain.
+- A v2 400 now also has the reason in a JSON body.
+
+## Fixed
+
+- Fixed `ExactScheme` and `Permit2Scheme` accepting a payment signed for less than the price. Before, only the facilitator checked this, so a buyer could underpay if yours does not. The official TypeScript, Go and Python facilitators refuse such a payment. Affects 0.1.0–0.9.1.
+
+## Internal
+
+- Added the x402-conformance probe to CI.
+
+**Full changelog:** https://github.com/SanderMuller/php-x402/compare/0.9.1...0.9.2
+
 ## 0.9.1 - 2026-12-16
 
 <!-- verified-sha: 5f9a5f06178b39f3dd75c84107abbbe8d69d3a59 -->
