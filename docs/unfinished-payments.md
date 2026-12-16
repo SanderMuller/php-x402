@@ -14,6 +14,8 @@ The content is delivered once. Solana, Stellar and ERC-7710 payments have no non
 
 `Psr16PendingPaymentStore` reads and deletes an entry in two steps, so two requests at the same moment can both get the content. Implement `PendingPaymentStoreContract` with Redis `GETDEL` if that matters for your content.
 
+A pending payment is already public on chain. When the client sent the `extensions` of the challenge back, nobody else can finish it: they hold a random token. Protocol v2 requires clients to do that. When a client does not, or uses protocol v1, somebody else can send its payment first and get the content. For Solana, Stellar and ERC-7710, the facilitator must also refuse a payment that is used twice.
+
 ## Charged without the content
 
 Set the timeout of the facilitator's HTTP client longer than a settlement takes. In these cases a buyer can be charged without getting the content, so check the transaction on chain before you refund:

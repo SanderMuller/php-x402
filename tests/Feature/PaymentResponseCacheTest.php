@@ -19,6 +19,7 @@ use X402\Schemes\SchemeContract;
 use X402\Server\IdempotencyKeyBuilder;
 use X402\Server\PaymentResponseCache;
 use X402\Server\PaymentResponseCacheOptions;
+use X402\Tests\Fixtures\SignedRequest;
 
 final class IdempotencyArrayCache implements CacheInterface
 {
@@ -108,6 +109,8 @@ function signedPaymentRequest(string $nonce = '0xabc', string $from = '0xfrom'):
             'authorization' => ['from' => $from, 'nonce' => $nonce, 'validBefore' => 9999999999],
             'signature' => '0xsig',
         ],
+        x402Version: 2,
+        extensions: SignedRequest::RETRY_TOKEN,
     );
 
     return (new ServerRequest('GET', '/premium'))
@@ -224,6 +227,8 @@ it('does not replay when the signature differs but tuple is identical (forge gua
             'authorization' => ['from' => '0xfrom', 'nonce' => '0xnonce', 'validBefore' => 9999999999],
             'signature' => '0xLEGIT-SIG',
         ],
+        x402Version: 2,
+        extensions: SignedRequest::RETRY_TOKEN,
     ))->toHeader();
 
     $middleware->process(
@@ -242,6 +247,8 @@ it('does not replay when the signature differs but tuple is identical (forge gua
             'authorization' => ['from' => '0xfrom', 'nonce' => '0xnonce', 'validBefore' => 9999999999],
             'signature' => '0xATTACKER-FORGED',
         ],
+        x402Version: 2,
+        extensions: SignedRequest::RETRY_TOKEN,
     ))->toHeader();
 
     $middleware->process(
@@ -311,6 +318,8 @@ it('caches Permit2 paid responses (regression — pre-0.3.0 this missed)', funct
                 'deadline' => 9999999999,
             ],
         ],
+        x402Version: 2,
+        extensions: SignedRequest::RETRY_TOKEN,
     );
     $request = (new ServerRequest('GET', '/premium'))
         ->withHeader(Version::V2->signatureHeader(), $signature->toHeader());
@@ -350,6 +359,8 @@ it('caches numeric-nonce exact-scheme responses (regression — stringOrNull wou
                 'validBefore' => 9999999999,
             ],
         ],
+        x402Version: 2,
+        extensions: SignedRequest::RETRY_TOKEN,
     );
     $request = (new ServerRequest('GET', '/premium'))
         ->withHeader(Version::V2->signatureHeader(), $signature->toHeader());
@@ -403,6 +414,8 @@ it('warns and skips cache when scheme is registered but extractor cannot parse t
             'signature' => '0xsig',
             'permit2Authorization' => ['from' => '0xf', 'nonce' => '0xn', 'deadline' => 9999999999],
         ],
+        x402Version: 2,
+        extensions: SignedRequest::RETRY_TOKEN,
     );
     $request = (new ServerRequest('GET', '/premium'))
         ->withHeader(Version::V2->signatureHeader(), $signature->toHeader());
@@ -453,6 +466,8 @@ it('does not emit warning-level logs from public traffic (drift signal stays at 
         scheme: 'attacker-spoofed-scheme',
         network: 'eip155:8453',
         payload: ['signature' => '0xsig', 'authorization' => ['from' => '0xa', 'nonce' => '0xb', 'validBefore' => 9999999999]],
+        x402Version: 2,
+        extensions: SignedRequest::RETRY_TOKEN,
     ))->toHeader();
     $middleware->process(
         (new ServerRequest('GET', '/premium'))->withHeader(Version::V2->signatureHeader(), $unknownScheme),
@@ -465,6 +480,8 @@ it('does not emit warning-level logs from public traffic (drift signal stays at 
         scheme: 'exact',
         network: 'eip155:8453',
         payload: ['signature' => '0xsig', 'permit2Authorization' => ['from' => '0xa', 'nonce' => '0xb']],
+        x402Version: 2,
+        extensions: SignedRequest::RETRY_TOKEN,
     ))->toHeader();
     $middleware->process(
         (new ServerRequest('GET', '/premium'))->withHeader(Version::V2->signatureHeader(), $skewed),
@@ -865,6 +882,8 @@ it('does not replay a paid response across different request URIs even with the 
             'authorization' => ['from' => '0xfrom', 'nonce' => '0xshared', 'validBefore' => 9999999999],
             'signature' => '0xsig',
         ],
+        x402Version: 2,
+        extensions: SignedRequest::RETRY_TOKEN,
     );
     $headerValue = $signature->toHeader();
 
@@ -914,6 +933,8 @@ it('does not replay a paid response across different HTTP methods on the same UR
             'authorization' => ['from' => '0xfrom', 'nonce' => '0xshared', 'validBefore' => 9999999999],
             'signature' => '0xsig',
         ],
+        x402Version: 2,
+        extensions: SignedRequest::RETRY_TOKEN,
     );
     $headerValue = $signature->toHeader();
 
@@ -963,6 +984,8 @@ it('uses the configured resourceResolver so cache scoping aligns with PaymentEnf
             'authorization' => ['from' => '0xfrom', 'nonce' => '0xshared', 'validBefore' => 9999999999],
             'signature' => '0xsig',
         ],
+        x402Version: 2,
+        extensions: SignedRequest::RETRY_TOKEN,
     );
     $headerValue = $signature->toHeader();
 
@@ -1034,26 +1057,35 @@ it('still caches a settled (200) response carrying a non-pending receipt — gua
     expect($cache->store)->toHaveCount(1);
 });
 
-it('replays on the v1 headers when configured for v1', function (): void {
+it('does not keep the answer to a payment without a retry token', function (Version $version, string $extensions): void {
+    $cache = new IdempotencyArrayCache();
     $factory = new Psr17Factory();
     $middleware = new PaymentResponseCache(
-        cache: new IdempotencyArrayCache(),
+        cache: $cache,
         responseFactory: $factory,
         streamFactory: $factory,
         schemes: ['exact' => new ExactScheme()],
-        options: new PaymentResponseCacheOptions(version: Version::V1),
+        options: new PaymentResponseCacheOptions(version: $version),
     );
-    $handler = new CountingHandler(new PsrResponse(200, ['X-PAYMENT-RESPONSE' => 'eyJ4IjoxfQ=='], 'paid'));
-    $request = (new ServerRequest('GET', '/premium'))
-        ->withHeader('X-PAYMENT', signedPaymentRequest()->getHeaderLine('PAYMENT-SIGNATURE'));
+    $handler = new CountingHandler(new PsrResponse(200, [$version->responseHeader() => 'eyJ4IjoxfQ=='], 'paid'));
+    $payment = sprintf(
+        '{"x402Version":%d,"scheme":"exact","network":"eip155:8453","payload":{"signature":"0xsig","authorization":{"from":"0xfrom","nonce":"0xabc","validBefore":9999999999}},"extensions":%s}',
+        $version->toInt(),
+        $extensions,
+    );
+    $request = (new ServerRequest('GET', '/premium'))->withHeader($version->signatureHeader(), base64_encode($payment));
 
     $middleware->process($request, $handler);
-    $replay = $middleware->process($request, $handler);
+    $middleware->process($request, $handler);
 
-    expect($handler->calls)->toBe(1)
-        ->and((string) $replay->getBody())->toBe('paid')
-        ->and($replay->hasHeader('X-PAYMENT-RESPONSE'))->toBeTrue();
-});
+    expect($handler->calls)->toBe(2)
+        ->and($cache->store)->toBe([]);
+})->with([
+    'no extensions' => [Version::V2, 'null'],
+    'another extension' => [Version::V2, '{"payment-identifier":{"info":{"id":"pay_7d5d747be160e280"}}}'],
+    'an empty token' => [Version::V2, '{"php-x402-retry-token":{"info":{"token":""}}}'],
+    'protocol v1' => [Version::V1, 'null'],
+]);
 
 it('uses a key every PSR-16 store accepts by default', function (): void {
     $cache = new IdempotencyArrayCache();

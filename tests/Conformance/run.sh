@@ -46,7 +46,6 @@ probe enforcer 0 '["R8"]' '[]' \
     --cheap http://127.0.0.1:4020/cheap --expensive http://127.0.0.1:4020/expensive \
     --param 'http://127.0.0.1:4020/items/{id}/premium'
 
-# R2: PaymentResponseCache gives the buyer the same page again, without a second charge.
 # R20a and R20c need the payment-identifier extension, which the server does not offer.
-probe response-cache 1 '["R2","R8"]' '["R20a","R20c"]' \
+probe response-cache 1 '["R8"]' '["R20a","R20c"]' \
     --resource http://127.0.0.1:4020/paid --retry --crash

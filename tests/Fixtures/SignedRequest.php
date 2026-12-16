@@ -9,6 +9,11 @@ use Nyholm\Psr7\ServerRequest;
  */
 final class SignedRequest
 {
+    /**
+     * What a client sends back from the challenge.
+     */
+    public const array RETRY_TOKEN = ['php-x402-retry-token' => ['info' => ['token' => '000102030405060708090a0b0c0d0e0f']]];
+
     public static function get(string $path = '/premium', ?int $validBefore = null, string $nonce = '0x1'): ServerRequest
     {
         return new ServerRequest('GET', $path, ['PAYMENT-SIGNATURE' => base64_encode(json_encode([
@@ -22,6 +27,7 @@ final class SignedRequest
                 'validBefore' => (string) ($validBefore ?? time() + 60),
                 'nonce' => $nonce,
             ]],
+            'extensions' => self::RETRY_TOKEN,
         ], JSON_THROW_ON_ERROR))]);
     }
 }

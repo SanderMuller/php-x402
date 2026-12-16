@@ -83,6 +83,15 @@ it('sends the offer back exactly as the server wrote it', function (): void {
     expect((string) base64_decode($header, true))->toContain('"accepted":' . $offer);
 });
 
+it('sends the extensions of the server back', function (): void {
+    $extensions = '{"retry":{"info":{"token":"abc","empty":{}},"schema":{"type":"object","properties":{}}}}';
+    $challenge = json_encode(['x402Version' => 2, 'accepts' => [signerOffer()], 'extensions' => json_decode($extensions)], JSON_THROW_ON_ERROR);
+
+    $answer = challengeSigner()->answer(new Request('GET', 'https://shop.test/premium'), new Response(402, ['PAYMENT-REQUIRED' => base64_encode($challenge)]));
+
+    expect((string) base64_decode($answer->request->getHeaderLine('PAYMENT-SIGNATURE'), true))->toContain('"extensions":' . $extensions);
+});
+
 it('signs the first offer it can sign within the limits', function (): void {
     $signed = challengeSigner()->answer(new Request('GET', 'https://a.test/p'), signerChallenge([
         'not an object',

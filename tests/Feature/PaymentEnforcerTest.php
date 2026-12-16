@@ -692,8 +692,14 @@ it('answers an unpaid HEAD with the same challenge as a GET', function (): void 
     $get = $enforcer->process(new ServerRequest('GET', '/premium'), new OkHandler());
     $head = $enforcer->process(new ServerRequest('HEAD', '/premium'), new OkHandler());
 
+    $challenge = static fn (ResponseInterface $response): array => array_diff_key(
+        (array) json_decode((string) base64_decode($response->getHeaderLine('PAYMENT-REQUIRED'), true), true),
+        ['extensions' => true],
+    );
+
     expect($head->getStatusCode())->toBe(402)
-        ->and($head->getHeaders())->toBe($get->getHeaders());
+        ->and(array_keys($head->getHeaders()))->toBe(array_keys($get->getHeaders()))
+        ->and($challenge($head))->toBe($challenge($get));
 });
 
 it('serves HEAD on a resource that is free', function (): void {

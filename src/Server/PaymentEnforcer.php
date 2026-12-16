@@ -16,6 +16,7 @@ use Psr\Log\NullLogger;
 use Throwable;
 use X402\Errors\ErrorReason;
 use X402\Exceptions\InvalidPaymentException;
+use X402\Extensions\RetryToken;
 use X402\Facilitator\FacilitatorClient;
 use X402\Facilitator\SettleResult;
 use X402\Facilitator\VerifyResult;
@@ -196,7 +197,7 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
             // back to a fresh parse so PaymentEnforcer still works
             // standalone.
             $cached = $request->getAttribute(PaymentResponseCache::PARSED_SIGNATURE_ATTR);
-            $signature = $cached instanceof PaymentSignature ? $cached : PaymentSignature::fromHeader($headerLine);
+            $signature = RetryToken::strip($cached instanceof PaymentSignature ? $cached : PaymentSignature::fromHeader($headerLine));
             $challenge = $this->matchChallenge($signature, $challenges);
             $scheme = $this->schemeFor($signature->scheme);
             // Binds the exact payment to the exact request: a pending payment
@@ -589,7 +590,10 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
         // v1 has NO challenge header — body-only. v2 hoists into PAYMENT-REQUIRED.
         $challengeHeader = $this->version->challengeHeader();
         if ($challengeHeader !== null) {
-            $response = $response->withHeader($challengeHeader, base64_encode($payload));
+            $response = $response
+                ->withHeader($challengeHeader, base64_encode($payload))
+                // Two buyers must not get the same retry token.
+                ->withHeader('Cache-Control', 'no-store');
         }
 
         // v1 ships the challenge in the body; v2 puts it in the header
@@ -635,6 +639,7 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
             'x402Version' => 2,
             'error' => $reason,
             'accepts' => array_map(static fn (PaymentRequired $c): array => $c->toArrayV2(), $challenges),
+            'extensions' => RetryToken::challengeExtension(),
         ];
 
         // Spec v2 §5.1: `resource: ResourceInfo` is REQUIRED on the challenge

@@ -14,22 +14,20 @@ use InvalidArgumentException;
  *   - `PaymentResponseCache` (PSR-15) — passes the raw payment header
  *     line as `bindingBytes`, plus `[$method, $resolvedResource]` as
  *     `scope` so paid responses don't replay across routes.
- *   - `laravel-x402-mcp` (JSON-RPC) — passes the EIP-3009 `signature`
- *     bytes as `bindingBytes` and `[method, challenge_resource]` as
+ *   - `laravel-x402-mcp` (JSON-RPC) — passes the signature and the retry
+ *     token as `bindingBytes` and `[method, challenge_resource]` as
  *     `scope` (e.g. `tools/call`, `mcp://tool/fetch-premium-data`).
  *     JSON re-encoding is non-canonical, so a JSON-RPC consumer cannot
- *     rely on the raw payload bytes; pinning to the signature gives
- *     the same forge-resistance because only the private-key holder
- *     can produce it.
+ *     rely on the raw payload bytes.
  *
  * Why both halves matter:
  *
  *   - `(network, from, nonce)` identifies the on-chain authorization,
  *     but `from` and `nonce` become public after settlement — they're
  *     insufficient on their own.
- *   - `bindingBytes` is the security pin: an attacker who observed a
- *     paid request cannot produce a different request that hashes to
- *     the same key without the private key.
+ *   - `bindingBytes` is the security pin. It must contain a secret that
+ *     only the buyer has, such as `X402\Extensions\RetryToken`. The
+ *     signature is not one: a settlement publishes it on chain.
  *   - `scope` prevents cross-transport / cross-primitive replay (e.g.
  *     a settled `tools/call` cache entry must not replay into a
  *     `resources/read` retry that reuses the same payment payload).
@@ -59,7 +57,7 @@ final readonly class IdempotencyKeyBuilder
      * @param  string  $network          CAIP-2 network ID from the signature.
      * @param  string  $from             Authorization `from` address (lowercased internally).
      * @param  string  $nonce            Authorization nonce (lowercased internally).
-     * @param  string  $bindingBytes     Bytes only the private-key holder can produce — raw header line for PSR-15, EIP-3009 signature field for JSON-RPC. MUST be non-empty.
+     * @param  string  $bindingBytes     Bytes with a secret that only the buyer has, such as the raw header line of a payment with a `RetryToken`. Not the signature alone: it is public after the settlement. MUST be non-empty.
      * @param  list<string>  $scope      Transport-specific scope strings mixed into the hash. `[method, resource]` for PSR-15 and JSON-RPC. Without it, a paid response replays on other routes.
      * @param  string  $prefix           Cache-key prefix. Defaults to `x402_idem_`.
      */

@@ -66,7 +66,10 @@ final readonly class ChallengeSigner
         $refusals = [];
         $upfront = null;
 
-        foreach ($this->offers($response, $version) as $sent) {
+        $challenge = $this->challenge($response, $version);
+        $extensions = $version === Version::V2 ? $this->extensions($challenge) : null;
+
+        foreach ($this->offers($challenge) as $sent) {
             try {
                 $offer = $this->parseOffer($sent);
                 $domain = $this->resolveDomain($offer);
@@ -85,12 +88,12 @@ final readonly class ChallengeSigner
             }
 
             if ($isUpfront) {
-                $upfront ??= [$offer, $domain, $sent];
+                $upfront ??= [$offer, $domain, $sent, $extensions];
 
                 continue;
             }
 
-            return $this->retry($request, $version, $offer, $domain, $sent);
+            return $this->retry($request, $version, $offer, $domain, $sent, $extensions);
         }
 
         if ($upfront !== null) {
@@ -101,12 +104,10 @@ final readonly class ChallengeSigner
     }
 
     /**
-     * The entries of `accepts[]`, as objects: an array would turn `{}` into
-     * `[]` when the offer is sent back.
-     *
-     * @return non-empty-list<mixed>
+     * The challenge as objects: an array would turn `{}` into `[]` when a part
+     * of it is sent back.
      */
-    private function offers(ResponseInterface $response, Version $version): array
+    private function challenge(ResponseInterface $response, Version $version): stdClass
     {
         $challengeHeader = $version->challengeHeader();
         $headerLine = $challengeHeader !== null ? $response->getHeaderLine($challengeHeader) : '';
@@ -118,13 +119,40 @@ final readonly class ChallengeSigner
             throw new X402Exception('Could not decode 402 challenge body: ' . $jsonException->getMessage(), $jsonException->getCode(), previous: $jsonException);
         }
 
-        $offers = $challenge instanceof stdClass ? ($challenge->accepts ?? null) : null;
+        return $challenge instanceof stdClass ? $challenge : new stdClass();
+    }
+
+    /**
+     * @return non-empty-list<mixed>
+     */
+    private function offers(stdClass $challenge): array
+    {
+        $offers = $challenge->accepts ?? null;
 
         if (! is_array($offers) || $offers === []) {
             throw new X402Exception('402 response contained no challenges.');
         }
 
         return array_values($offers);
+    }
+
+    /**
+     * Spec v2 §5.1.2: the client sends the extensions of the server back.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function extensions(stdClass $challenge): ?array
+    {
+        $extensions = $challenge->extensions ?? null;
+
+        if (! $extensions instanceof stdClass) {
+            return null;
+        }
+
+        /** @var array<string, mixed> $fields */
+        $fields = get_object_vars($extensions);
+
+        return $fields;
     }
 
     private function parseOffer(mixed $sent): PaymentRequired
@@ -232,10 +260,11 @@ final readonly class ChallengeSigner
 
     /**
      * @param  array{name: string, version: string, chainId: int, verifyingContract: string}  $domain
+     * @param  array<string, mixed>|null  $extensions
      */
-    private function retry(RequestInterface $request, Version $version, PaymentRequired $offer, array $domain, mixed $sent): SignedRetry
+    private function retry(RequestInterface $request, Version $version, PaymentRequired $offer, array $domain, mixed $sent, ?array $extensions): SignedRetry
     {
-        $signature = $this->sign($offer, $domain, $version, $sent);
+        $signature = $this->sign($offer, $domain, $version, $sent, $extensions);
 
         return new SignedRetry(
             request: $request->withHeader($version->signatureHeader(), $signature->toHeader()),
@@ -246,8 +275,9 @@ final readonly class ChallengeSigner
 
     /**
      * @param  array{name: string, version: string, chainId: int, verifyingContract: string}  $domain
+     * @param  array<string, mixed>|null  $extensions
      */
-    private function sign(PaymentRequired $offer, array $domain, Version $version, mixed $sent): PaymentSignature
+    private function sign(PaymentRequired $offer, array $domain, Version $version, mixed $sent, ?array $extensions): PaymentSignature
     {
         $now = time();
         $message = [
@@ -271,6 +301,7 @@ final readonly class ChallengeSigner
             // Spec v2 §5.2: clients MUST send the chosen offer back, so the
             // server knows which entry of `accepts[]` this pays.
             accepted: $version === Version::V2 ? $offer : null,
+            extensions: $extensions,
             acceptedAsSent: $version === Version::V2 && $sent instanceof stdClass ? $sent : null,
         );
     }

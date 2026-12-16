@@ -185,7 +185,7 @@ Override the default list with `patterns:`, extend it with `extra:`, or pass `pa
 
 ## Response-cache idempotency
 
-`PaymentResponseCache` is a separate PSR-15 middleware that sits **before** `PaymentEnforcer` in the chain. It caches paid 2xx responses keyed by `(network, from, nonce, signature bytes)` and replays the cached body on duplicates, so a client whose connection drops between facilitator settle and response delivery sees the paid response on retry instead of a 400.
+`PaymentResponseCache` is a separate PSR-15 middleware that sits **before** `PaymentEnforcer` in the chain. It caches paid 2xx responses and replays the cached body when the same payment arrives again, so a client whose connection drops between facilitator settle and response delivery sees the paid response on retry instead of a 400.
 
 ```php
 use X402\Server\PaymentResponseCache;
@@ -203,6 +203,8 @@ $pipeline = [
 ```
 
 Same Redis-backed PSR-16 store as the nonce store. TTL should comfortably exceed the nonce TTL so retries past nonce expiry still hit the cache.
+
+A settlement publishes the signed payment on chain, so the payment alone does not prove who sends it. Every v2 challenge therefore has a random token in `extensions`, and only a payment that sends it back is cached. Protocol v2 requires clients to do that. The TypeScript, Python and Go clients of x402 do, and so does `ChallengeSigner`. A client that does not, or that speaks v1, gets a 400 when it sends a payment again.
 
 A paid response that cannot be cached still reaches the buyer, and the `logger` option gets a message. That happens when the store fails, when the body can be read only once, or when eight times the body does not fit in the free memory (`memory_limit`).
 

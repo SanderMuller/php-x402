@@ -17,6 +17,7 @@ use Psr\Log\NullLogger;
 use Psr\SimpleCache\CacheInterface;
 use Throwable;
 use X402\Exceptions\InvalidPaymentException;
+use X402\Extensions\RetryToken;
 use X402\Protocol\PaymentSignature;
 use X402\Protocol\Version;
 use X402\Schemes\ReplayKeyExtractor;
@@ -39,10 +40,15 @@ use X402\Support\JsonReader;
  *      and out the money.
  *
  * Fix: install this middleware **before** `PaymentEnforcer` in the
- * chain. It keys on `(network, from, nonce)` from the inbound payment
- * header, replays the cached prior success on duplicates, and only
- * caches responses that actually carried a PAYMENT-RESPONSE receipt
- * (so failed settlements don't poison the cache).
+ * chain. It keys on the whole inbound payment header, replays the cached
+ * prior success on duplicates, and only caches responses that actually
+ * carried a PAYMENT-RESPONSE receipt (so failed settlements don't poison
+ * the cache).
+ *
+ * It skips a payment without the `RetryToken` of the challenge. The rest
+ * of a payment is public on chain after the settlement, so anybody could
+ * send it again and read the answer. Protocol v1 has no token, so this
+ * middleware does nothing there.
  *
  * **Storage contract:** any PSR-16 implementation. Use a Redis-backed
  * store in production — the same one you use for `Psr16NonceStore`.
@@ -282,6 +288,17 @@ final readonly class PaymentResponseCache implements MiddlewareInterface
             return null;
         }
 
+        // The key contains the whole header, so the token makes it a secret.
+        // The rest of the header is public on chain after the settlement.
+        if (RetryToken::from($signature) === null) {
+            $this->logger->debug('x402: payment without a retry token; idempotent retry disabled for this request', [
+                'scheme' => $signature->scheme,
+                'network' => $signature->network,
+            ]);
+
+            return null;
+        }
+
         // Use the scheme's own replay-key extractor — same source of
         // truth as PaymentEnforcer's nonce claim. Without this, schemes
         // whose payload uses non-`authorization` keys (Permit2 / Upto)
@@ -340,11 +357,10 @@ final readonly class PaymentResponseCache implements MiddlewareInterface
 
         // Key derivation lives in `IdempotencyKeyBuilder` so JSON-RPC
         // transports (laravel-x402-mcp) can hash the same way. PSR-15
-        // pins forge-resistance to the raw header bytes — an attacker
-        // who observed a paid request cannot reproduce them without the
-        // private key. JSON-RPC consumers pass the EIP-3009 signature
-        // field instead, since `params._meta` is JSON-decoded by the
-        // transport and the original bytes are no longer available.
+        // binds to the raw header bytes, which hold the retry token.
+        // JSON-RPC consumers pass the signature and the token instead,
+        // since `params._meta` is JSON-decoded by the transport and the
+        // original bytes are no longer available.
         //
         // The `scope` mixes in HTTP method + request URI so a paid
         // response for `GET /premium-A` cannot be served back on

@@ -7,6 +7,7 @@ use GuzzleHttp\Psr7\NoSeekStream;
 use GuzzleHttp\Psr7\Utils;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7\Response;
+use Nyholm\Psr7\ServerRequest;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
@@ -14,9 +15,12 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Message\StreamInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Psr\Log\AbstractLogger;
+use X402\Client\ChallengeSigner;
+use X402\Client\PrivateKeyWallet;
 use X402\Facilitator\CoinbaseFacilitator;
 use X402\Facilitator\VerifyResult;
 use X402\Protocol\PaymentRequired;
+use X402\Protocol\PaymentSignature;
 use X402\Replay\InMemoryNonceStore;
 use X402\Replay\InMemoryPendingPaymentStore;
 use X402\Schemes\Evm\ExactScheme;
@@ -167,7 +171,7 @@ it('keeps the content back when the settlement fails after the page ran', functi
 
     expect($response->getStatusCode())->toBe(402)
         ->and((string) $response->getBody())->toBe('')
-        ->and(array_keys($response->getHeaders()))->toBe(['PAYMENT-REQUIRED']);
+        ->and(array_keys($response->getHeaders()))->toBe(['PAYMENT-REQUIRED', 'Cache-Control']);
 });
 
 it('does not run the page again while the settlement is pending', function (): void {
@@ -343,3 +347,76 @@ it('caches a paid page only when it fits in memory', function (string $memoryLim
     'fits seven times' => ['1G', 1 / 7, false],
     'no memory limit' => ['-1', 100.0, true],
 ]);
+
+/**
+ * The settlement publishes the signed authorization and its signature on chain.
+ * The offer is public too. So everybody can build the buyer's payment again,
+ * except for the retry token.
+ */
+function rebuiltFromChain(PaymentSignature $payment, RequestHandlerInterface $server, bool $withOwnToken): ServerRequest
+{
+    [$own] = buyerPayment($server);
+
+    $rebuilt = new PaymentSignature(
+        scheme: $payment->scheme,
+        network: $payment->network,
+        payload: $payment->payload,
+        x402Version: 2,
+        accepted: $payment->accepted,
+        extensions: $withOwnToken ? $own->extensions : null,
+        acceptedAsSent: $payment->acceptedAsSent,
+    );
+
+    return new ServerRequest('GET', '/premium', ['PAYMENT-SIGNATURE' => $rebuilt->toHeader()]);
+}
+
+/**
+ * @return array{PaymentSignature, ServerRequest} The payment of a buyer that signs a fresh challenge.
+ */
+function buyerPayment(RequestHandlerInterface $server): array
+{
+    $request = new ServerRequest('GET', '/premium');
+    $retry = (new ChallengeSigner(new PrivateKeyWallet('0x' . str_repeat('b', 64))))->answer($request, $server->handle($request));
+
+    return [$retry->signature, new ServerRequest('GET', '/premium', $retry->request->getHeaders())];
+}
+
+it('gives the paid page again to the buyer only', function (bool $withOwnToken): void {
+    $factory = new Psr17Factory();
+    $page = new PaidPage([new Response(200, [], 'paid content')]);
+    $enforced = new EnforcedPage(paidPageEnforcer($page), $page);
+    $middleware = new PaymentResponseCache(new ArrayCache(), $factory, $factory, ['exact' => new ExactScheme()]);
+    $send = static fn (ServerRequest $request): ResponseInterface => $middleware->process($request, $enforced);
+
+    [$payment, $request] = buyerPayment($enforced);
+    $first = $send($request);
+    $other = $send(rebuiltFromChain($payment, $enforced, $withOwnToken));
+    $again = $send($request);
+
+    expect((string) $first->getBody())->toBe('paid content')
+        ->and($other->getStatusCode())->toBe(400)
+        ->and((string) $other->getBody())->not->toContain('paid content')
+        ->and($again->getStatusCode())->toBe(200)
+        ->and((string) $again->getBody())->toBe('paid content')
+        ->and($page->log)->toBe(['verify', 'page', 'settle']);
+})->with(['without a token' => [false], 'with a token of another challenge' => [true]]);
+
+it('finishes a pending payment for the buyer only', function (bool $withOwnToken): void {
+    $page = new PaidPage([new Response(200, [], 'paid content')], [FacilitatorAnswer::SENT_TX, FacilitatorAnswer::SENT_TX, FacilitatorAnswer::SETTLED_TX]);
+    $enforced = new EnforcedPage(paidPageEnforcer($page), $page);
+
+    [$payment, $request] = buyerPayment($enforced);
+    $pending = $enforced->handle($request);
+    $other = $enforced->handle(rebuiltFromChain($payment, $enforced, $withOwnToken));
+    $finished = $enforced->handle($request);
+
+    expect($pending->getStatusCode())->toBe(202)
+        ->and($other->getStatusCode())->toBe(400)
+        ->and((string) $finished->getBody())->toBe('paid content');
+})->with(['without a token' => [false], 'with a token of another challenge' => [true]]);
+
+it('keeps the challenge out of shared caches', function (): void {
+    $page = new PaidPage([new Response(200, [], 'paid content')]);
+
+    expect(paidPageEnforcer($page)->process(new ServerRequest('GET', '/premium'), $page)->getHeaderLine('Cache-Control'))->toBe('no-store');
+});
