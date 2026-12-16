@@ -5,6 +5,20 @@ All notable changes to `php-x402` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.9.5 - 2026-12-16
+
+<!-- verified-sha: 8d7780c2015efff9bd4d13ff9b8ce9c3c71c47f6 -->
+
+## Breaking
+
+- `PaymentEnforcer` now throws an `InvalidArgumentException` for an offer whose `paymentFlow` is not `authorization`. Such an offer said `upfront`, but the server still charged after the page. Remove `paymentFlow` from the `extra` of your offers. See [UPGRADING.md](https://github.com/SanderMuller/php-x402/blob/main/UPGRADING.md#from-094-to-095).
+
+## Fixed
+
+- Fixed buyers being asked to pay again when a settlement failed without a reason. They now get a 400.
+
+**Full changelog:** https://github.com/SanderMuller/php-x402/compare/0.9.4...0.9.5
+
 ## 0.9.4 - 2026-12-16
 
 <!-- verified-sha: d0eb64cb467b9e53671159952fab0a8669a69e0a -->
