@@ -48,6 +48,7 @@ gaps in commit messages.
 | 0.9.1   | A failed response-cache write no longer costs the buyer the page, limits on how long a payment stays valid |
 | 0.9.2   | The signed amount must equal the price, a refused replay names the payment, x402-conformance probe in CI |
 | 0.9.3   | The client refuses an unknown payment flow, and pays an `upfront` offer only when no other offer fits |
+| 0.9.4   | Only the buyer can get a paid answer again (security fix), a failed settlement answers 400 when the buyer may have been charged |
 
 ---
 

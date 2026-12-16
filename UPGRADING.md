@@ -1,5 +1,41 @@
 # Upgrading
 
+## From 0.9.3 to 0.9.4
+
+Coming from 0.8.x? Complete [From 0.8.x to 0.9.0](#from-08x-to-090) first.
+
+### `PaymentResponseCache` needs protocol v2
+
+It now caches an answer only when the payment has the random token of the challenge. Protocol v1 has no place for that token. On v1 the middleware does nothing, and a payment that is sent again gets a 400. To keep the cache, [move to v2](#the-server-classes-default-to-protocol-v2).
+
+### Upgrade your clients too
+
+`PayingClient` and `ChallengeSigner` send the token back since 0.9.4. Older versions can still pay. When they send a payment again, they get a 400 instead of the cached answer.
+
+### Keys from `IdempotencyKeyBuilder` need the token
+
+This applies only if you call the builder yourself. The signature is public after the settlement, so add the token, and do not cache without one:
+
+```php
+// 0.9.3
+$bindingBytes = $signatureField;
+```
+
+```php
+// 0.9.4
+$token = RetryToken::from($signature);
+
+if ($token === null) {
+    return null; // Do not cache.
+}
+
+$bindingBytes = $signatureField . "\0" . $token;
+```
+
+### A failed settlement can answer 400
+
+`PaymentEnforcer` now answers 400 instead of 402 when the settlement failed but the buyer may have been charged. A 402 makes clients pay again. `SettleResult::mayHaveCharged()` tells you the same in your own code.
+
 ## From 0.8.x to 0.9.0
 
 ### PHP 8.4 is the minimum
