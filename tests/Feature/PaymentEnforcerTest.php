@@ -654,6 +654,16 @@ it('sends the facilitator the same EIP-712 domain it offered', function (): void
         ->and($facilitator->settleCalls()[0]['challenge']->extra)->toBe($domain);
 });
 
+it('refuses an offer with a payment flow it does not have', function (mixed $flow): void {
+    // It always charges after the page. A buyer who reads `upfront` expects something else.
+    offeredEntry(usdcOffer(extra: ['paymentFlow' => $flow]));
+})->with(['upfront', 'escrow', 'unknown' => 'later', 'not a string' => [['upfront']]])
+    ->throws(InvalidArgumentException::class, 'PaymentEnforcer only has the `authorization` payment flow');
+
+it('accepts an offer that names the payment flow it has', function (): void {
+    expect(offeredEntry(usdcOffer(extra: ['paymentFlow' => 'authorization']))['extra'])->toHaveKey('paymentFlow', 'authorization');
+});
+
 it('keeps the EIP-712 fields the host set and adds only the missing one', function (): void {
     expect(offeredEntry(usdcOffer(extra: ['name' => 'Custom', 'version' => '9']))['extra'])->toBe(['name' => 'Custom', 'version' => '9'])
         ->and(offeredEntry(usdcOffer(extra: ['name' => 'Custom', 'foo' => 'bar']))['extra'])->toBe(['name' => 'Custom', 'foo' => 'bar', 'version' => '2'])

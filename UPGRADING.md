@@ -1,5 +1,23 @@
 # Upgrading
 
+## From 0.9.4 to 0.9.5
+
+Coming from 0.9.3 or older? Complete [From 0.9.3 to 0.9.4](#from-093-to-094) first.
+
+### Remove `paymentFlow` from your offers
+
+`PaymentEnforcer` always charges after the page. It now throws an `InvalidArgumentException` when the `extra` of an offer has another `paymentFlow`, such as `upfront` or `escrow`. Before, it sent that offer to the buyer and still charged after the page.
+
+```php
+// 0.9.4
+extra: ['name' => 'USDC', 'version' => '2', 'paymentFlow' => 'upfront'],
+```
+
+```php
+// 0.9.5
+extra: ['name' => 'USDC', 'version' => '2'],
+```
+
 ## From 0.9.3 to 0.9.4
 
 Coming from 0.8.x? Complete [From 0.8.x to 0.9.0](#from-08x-to-090) first.

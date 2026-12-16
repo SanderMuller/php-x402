@@ -49,6 +49,7 @@ gaps in commit messages.
 | 0.9.2   | The signed amount must equal the price, a refused replay names the payment, x402-conformance probe in CI |
 | 0.9.3   | The client refuses an unknown payment flow, and pays an `upfront` offer only when no other offer fits |
 | 0.9.4   | Only the buyer can get a paid answer again (security fix), a failed settlement answers 400 when the buyer may have been charged |
+| 0.9.5   | A failed settlement without a reason also answers 400, and an offer with an unsupported `paymentFlow` throws |
 
 ---
 
@@ -60,8 +61,8 @@ trigger that would make us reconsider, plus the rough scope.
 ### `upfront` and `escrow` payment flows (v2) — server side
 
 - **Status**: Not implemented. `PaymentEnforcer` always uses the
-  `authorization` flow: verify, run the page, settle. Do not set
-  `extra.paymentFlow` in an offer.
+  `authorization` flow: verify, run the page, settle. It throws when
+  `extra.paymentFlow` in an offer names another flow.
 - **Scope**: `upfront` settles before the page runs. `escrow` settles
   before and after it, for schemes that take a deposit.
 - **Re-trigger**: A host needs the money to be final before the page

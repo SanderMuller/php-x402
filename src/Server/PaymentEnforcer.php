@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace X402\Server;
 
 use Closure;
+use InvalidArgumentException;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -426,9 +427,20 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
      * CAIP-2 network names, so a v1 name such as `base-sepolia` is translated.
      * Use the result for the challenge and for the facilitator, so both see
      * the same offer.
+     *
+     * @throws InvalidArgumentException When the offer asks for a payment flow other than `authorization`.
      */
     private function completeOffer(PaymentRequired $offer, ServerRequestInterface $request): PaymentRequired
     {
+        // Buyers see this before they pay, so an offer must not promise
+        // another moment of charging.
+        if (($offer->extra['paymentFlow'] ?? 'authorization') !== 'authorization') {
+            throw new InvalidArgumentException(sprintf(
+                'PaymentEnforcer only has the `authorization` payment flow, which charges after the page. Remove `paymentFlow` from the `extra` of the offer on %s.',
+                $offer->network,
+            ));
+        }
+
         $isV1 = $this->version === Version::V1;
 
         return new PaymentRequired(
