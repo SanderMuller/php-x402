@@ -11,7 +11,7 @@ gaps in commit messages.
 | Area                                                                                | Status |
 |-------------------------------------------------------------------------------------|--------|
 | HTTP transport (v1 + v2 negotiation)                                                | ✅      |
-| MCP transport (`_meta["x402/payment"]`)                                             | ✅      |
+| MCP payloads (`PaymentSignature::fromArray()`); the gate is `laravel-x402-mcp`      | ✅      |
 | A2A transport metadata helpers                                                      | ✅      |
 | `exact` scheme on EVM (EIP-3009)                                                    | ✅      |
 | `exact` scheme + Permit2 transfer method (EVM)                                      | ✅      |
@@ -21,7 +21,7 @@ gaps in commit messages.
 | ERC-6492 wrapped-signature decoder + signer wrapper                                 | ✅      |
 | ERC-1271 magic-value awareness (verification delegated to facilitator)              | ✅      |
 | Bazaar `/discovery/resources` client + DTO                                          | ✅      |
-| `payment-identifier` extension                                                      | ✅      |
+| `payment-identifier` extension helpers (`PaymentEnforcer` does not use them)        | ✅      |
 | Replay protection (in-memory + interface for distributed stores)                    | ✅      |
 | PSR-15 server middleware + PSR-18 client decorator                                  | ✅      |
 | `shouldEnforce` predicate — composable enforcement-policy hook on `PaymentEnforcer` | ✅      |
@@ -50,10 +50,43 @@ gaps in commit messages.
 
 ---
 
-## Deferred — explicit non-goals for v1
+## Not supported yet
 
-These are **known gaps** from the upstream spec. Each entry lists the
+These are **known gaps** from the upstream spec, v2 included. Each entry lists the
 trigger that would make us reconsider, plus the rough scope.
+
+### `upfront` and `escrow` payment flows (v2) — server side
+
+- **Status**: Not implemented. `PaymentEnforcer` always uses the
+  `authorization` flow: verify, run the page, settle. Do not set
+  `extra.paymentFlow` in an offer.
+- **Scope**: `upfront` settles before the page runs. `escrow` settles
+  before and after it, for schemes that take a deposit.
+- **Re-trigger**: A host needs the money to be final before the page
+  runs, OR we add a scheme that needs a deposit.
+
+### `batch-settlement` and `auth-capture` schemes (v2)
+
+- **Status**: Not implemented.
+- **Scope**: Each is a separate scheme with its own payload, signing
+  and settlement rules.
+- **Re-trigger**: First user issue requesting one of them.
+
+### `GET /discovery/search` (v2)
+
+- **Status**: Not implemented. The Bazaar client only calls
+  `/discovery/resources`.
+- **Scope**: One more `FacilitatorClient` method and its DTOs.
+- **Re-trigger**: First user issue requesting it.
+
+### `EXTENSION-RESPONSES` facilitator header (v2)
+
+- **Status**: Ignored. A facilitator can use it to report how it
+  processed an extension on verify and settle.
+- **Scope**: Decode the header in `CoinbaseFacilitator` and expose it
+  on `VerifyResult` and `SettleResult`.
+- **Re-trigger**: We support an extension that reports its outcome
+  there.
 
 ### `exact` on Solana / SVM — client-side signing
 
@@ -142,7 +175,7 @@ trigger that would make us reconsider, plus the rough scope.
 
 When the upstream x402 spec ships a breaking change:
 
-1. Open a ROADMAP entry under "Deferred" if we're not adopting
+1. Open a ROADMAP entry under "Not supported yet" if we're not adopting
    immediately.
 2. If we ARE adopting, bump the package major version. Keep the
    old wire format reachable behind a `Version` enum case for

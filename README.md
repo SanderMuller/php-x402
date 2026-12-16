@@ -10,7 +10,7 @@ Framework-agnostic PHP implementation of the [x402 payment protocol](https://www
 HTTP 402 stablecoin settlement. Pay-per-request APIs without subscriptions, API keys, or fiat rails. EIP-3009 `transferWithAuthorization` on EVM chains via the Coinbase facilitator (or any compatible facilitator).
 
 > [!NOTE]
-> Pre-1.0 (`0.x`). Public surface is feature-complete for v1 of the spec: HTTP / MCP / A2A transports, `exact` + `upto` schemes on EVM, ERC-7710 shape, SVM pass-through, replay protection, response-cache idempotency, and Bazaar discovery. See [`ROADMAP.md`](https://github.com/SanderMuller/php-x402/blob/main/ROADMAP.md) for what's shipped vs. deferred.
+> Pre-1.0 (`0.x`). Speaks x402 protocol v2 by default, and still supports v1. Covers the HTTP transport, helpers for MCP and A2A, `exact` and `upto` on EVM, replay protection, idempotent retries and Bazaar discovery. ERC-7710 and Solana payments are checked for format only. See [`ROADMAP.md`](https://github.com/SanderMuller/php-x402/blob/main/ROADMAP.md) for what is not supported.
 
 ## What it does
 
@@ -276,7 +276,7 @@ Conformance vectors in `tests/Fixtures/eip712-vectors.json` mirror the upstream 
 
 ## Roadmap
 
-See [`ROADMAP.md`](https://github.com/SanderMuller/php-x402/blob/main/ROADMAP.md) for shipped scope and explicit non-goals (Solana client-side signing, Stellar, ERC-7710 redelegation chain hashing, RFC 9421, SIWX).
+See [`ROADMAP.md`](https://github.com/SanderMuller/php-x402/blob/main/ROADMAP.md) for what is shipped and what is not supported yet (for example Solana client-side signing, Stellar, ERC-7710 redelegation chain hashing, RFC 9421, SIWX).
 
 ## Changelog
 
