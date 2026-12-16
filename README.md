@@ -1,7 +1,7 @@
 # php-x402
 
 [![Latest Version on Packagist](https://img.shields.io/packagist/v/sandermuller/php-x402.svg?style=flat-square)](https://packagist.org/packages/sandermuller/php-x402)
-[![GitHub Tests Action Status](https://img.shields.io/github/actions/workflow/status/sandermuller/php-x402/run-tests.yml?branch=main&label=tests&style=flat-square)](https://github.com/sandermuller/php-x402/actions/workflows/run-tests.yml)
+[![GitHub Tests Action Status](https://github.com/SanderMuller/php-x402/actions/workflows/run-tests.yml/badge.svg?branch=main)](https://github.com/SanderMuller/php-x402/actions/workflows/run-tests.yml)
 [![Total Downloads](https://img.shields.io/packagist/dt/sandermuller/php-x402.svg?style=flat-square)](https://packagist.org/packages/sandermuller/php-x402)
 [![License](https://img.shields.io/packagist/l/sandermuller/php-x402.svg?style=flat-square)](LICENSE)
 
