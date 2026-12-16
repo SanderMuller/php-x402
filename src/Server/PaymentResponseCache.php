@@ -9,6 +9,7 @@ use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Message\StreamFactoryInterface;
+use Psr\Http\Message\StreamInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Psr\Log\LoggerInterface;
@@ -113,6 +114,13 @@ final readonly class PaymentResponseCache implements MiddlewareInterface
         'cookie',
     ];
 
+    /**
+     * Copies of the body that the snapshot, its serialized form and the store
+     * can need at the same moment. Measured: 3 with a file store, and 4 with
+     * SQLite and an encoded body. The rest is for drivers that copy more.
+     */
+    private const int MEMORY_PER_BODY_BYTE = 8;
+
     private LoggerInterface $logger;
 
     private Version $version;
@@ -216,8 +224,14 @@ final readonly class PaymentResponseCache implements MiddlewareInterface
     {
         $body = $response->getBody();
 
-        if (! $body->isSeekable()) {
-            $this->logger->warning('x402: paid response not cached, because its body can be read only once; the buyer cannot get it again');
+        $obstacle = match (true) {
+            ! $body->isSeekable() => 'its body can be read only once',
+            ! $this->fitsInMemory($body) => 'its body is too large for the memory_limit',
+            default => null,
+        };
+
+        if ($obstacle !== null) {
+            $this->logger->warning(sprintf('x402: paid response not cached, because %s; the buyer cannot get it again', $obstacle));
 
             return;
         }
@@ -236,6 +250,17 @@ final readonly class PaymentResponseCache implements MiddlewareInterface
 
         // Snapshotting consumed the body stream; rewind for the emitter.
         $body->rewind();
+    }
+
+    /**
+     * Too little memory ends the script, and no `catch` can save the response.
+     */
+    private function fitsInMemory(StreamInterface $body): bool
+    {
+        $limit = ini_parse_quantity(ini_get('memory_limit'));
+
+        return $limit <= 0
+            || ($body->getSize() ?? 0) * self::MEMORY_PER_BODY_BYTE <= $limit - memory_get_usage(true);
     }
 
     /**

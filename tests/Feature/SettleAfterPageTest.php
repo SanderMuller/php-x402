@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use GuzzleHttp\Psr7\FnStream;
 use GuzzleHttp\Psr7\NoSeekStream;
 use GuzzleHttp\Psr7\Utils;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -315,4 +316,30 @@ it('gives a charged buyer the page when PaymentResponseCache cannot keep it', fu
         fn (): NoSeekStream => new NoSeekStream(Utils::streamFor('paid content')),
         'warning: x402: paid response not cached',
     ],
+]);
+
+it('caches a paid page only when it fits in memory', function (string $memoryLimit, float $partOfFreeMemory, bool $isCached): void {
+    $factory = new Psr17Factory();
+    $cache = new ArrayCache();
+    $limitBefore = ini_get('memory_limit');
+    ini_set('memory_limit', $memoryLimit);
+
+    try {
+        // Reports a size, but takes no memory. PHP cannot catch an error for too little memory.
+        $size = (int) ((2 ** 30 - memory_get_usage(true)) * $partOfFreeMemory);
+        $page = new PaidPage([new Response(200, [], FnStream::decorate(Utils::streamFor('paid content'), ['getSize' => static fn (): int => $size]))]);
+        $middleware = new PaymentResponseCache($cache, $factory, $factory, ['exact' => new ExactScheme()]);
+
+        $response = $middleware->process(SignedRequest::get(), new EnforcedPage(paidPageEnforcer($page), $page));
+    } finally {
+        ini_set('memory_limit', $limitBefore);
+    }
+
+    expect($page->log)->toBe(['verify', 'page', 'settle'])
+        ->and($response->getBody()->getContents())->toBe('paid content')
+        ->and($cache->store)->toHaveCount($isCached ? 1 : 0);
+})->with([
+    'fits eight times' => ['1G', 1 / 9, true],
+    'fits seven times' => ['1G', 1 / 7, false],
+    'no memory limit' => ['-1', 100.0, true],
 ]);
