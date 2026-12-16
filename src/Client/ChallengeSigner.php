@@ -25,7 +25,9 @@ use X402\Support\JsonReader;
  * client can use it. `PayingClient` is the PSR-18 version.
  *
  * Signs the first offer that is within the `SpendingLimits` and that it can
- * sign: EIP-3009 on an EVM network.
+ * sign: EIP-3009 on an EVM network. An offer that charges before the page is
+ * delivered (`extra.paymentFlow` is `upfront`) is signed only when no other
+ * offer fits.
  */
 final readonly class ChallengeSigner
 {
@@ -62,11 +64,13 @@ final readonly class ChallengeSigner
         $version = $v2Header !== null && $response->hasHeader($v2Header) ? Version::V2 : $this->version;
 
         $refusals = [];
+        $upfront = null;
 
         foreach ($this->offers($response, $version) as $sent) {
             try {
                 $offer = $this->parseOffer($sent);
                 $domain = $this->resolveDomain($offer);
+                $isUpfront = $this->isUpfront($offer);
                 $refusal = $this->limits->refusal($offer);
             } catch (X402Exception|JsonException $exception) {
                 $refusals[] = $exception->getMessage();
@@ -80,13 +84,17 @@ final readonly class ChallengeSigner
                 continue;
             }
 
-            $signature = $this->sign($offer, $domain, $version, $sent);
+            if ($isUpfront) {
+                $upfront ??= [$offer, $domain, $sent];
 
-            return new SignedRetry(
-                request: $request->withHeader($version->signatureHeader(), $signature->toHeader()),
-                challenge: $offer,
-                signature: $signature,
-            );
+                continue;
+            }
+
+            return $this->retry($request, $version, $offer, $domain, $sent);
+        }
+
+        if ($upfront !== null) {
+            return $this->retry($request, $version, ...$upfront);
         }
 
         throw new NoPayableOfferException($refusals);
@@ -203,6 +211,37 @@ final readonly class ChallengeSigner
             'chainId' => (int) $matches[1],
             'verifyingContract' => $offer->asset,
         ];
+    }
+
+    /**
+     * Whether the server charges before it delivers the page.
+     *
+     * @throws X402Exception When `exact` does not have this payment flow.
+     * @throws JsonException
+     */
+    private function isUpfront(PaymentRequired $offer): bool
+    {
+        $flow = $offer->extra['paymentFlow'] ?? 'authorization';
+
+        return match ($flow) {
+            'authorization' => false,
+            'upfront' => true,
+            default => throw new X402Exception(sprintf('Offer on %s: cannot pay with payment flow %s.', $offer->network, json_encode($flow, JSON_THROW_ON_ERROR))),
+        };
+    }
+
+    /**
+     * @param  array{name: string, version: string, chainId: int, verifyingContract: string}  $domain
+     */
+    private function retry(RequestInterface $request, Version $version, PaymentRequired $offer, array $domain, mixed $sent): SignedRetry
+    {
+        $signature = $this->sign($offer, $domain, $version, $sent);
+
+        return new SignedRetry(
+            request: $request->withHeader($version->signatureHeader(), $signature->toHeader()),
+            challenge: $offer,
+            signature: $signature,
+        );
     }
 
     /**

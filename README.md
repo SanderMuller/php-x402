@@ -85,7 +85,7 @@ $client = new PayingClient(
 $response = $client->sendRequest($request);     // 402 → sign → retry → 200
 ```
 
-The client pays the first offer it can sign, up to **$1 per payment** and only in the USDC contracts of `NetworkRegistry`. If no offer fits, it throws `NoPayableOfferException` and signs nothing. Set your own limits with `SpendingLimits`:
+The client pays the first offer it can sign, up to **$1 per payment** and only in the USDC contracts of `NetworkRegistry`. An offer that charges before the page is delivered (`paymentFlow: upfront`) is paid only when no other offer fits. If no offer fits, it throws `NoPayableOfferException` and signs nothing. Set your own limits with `SpendingLimits`:
 
 ```php
 use X402\Client\SpendingLimits;

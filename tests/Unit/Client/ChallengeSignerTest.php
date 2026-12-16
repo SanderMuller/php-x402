@@ -118,6 +118,28 @@ it('names the reason for every refused offer', function (): void {
     });
 });
 
+it('does not sign for a payment flow it does not know', function (mixed $flow): void {
+    challengeSigner()->answer(new Request('GET', 'https://a.test/p'), signerChallenge([
+        signerOffer(['extra' => ['name' => 'USDC', 'version' => '2', 'paymentFlow' => $flow]]),
+    ]));
+})->with(['escrow', 'Upfront', '', 1, true, [['upfront']]])->throws(NoPayableOfferException::class, 'cannot pay with payment flow');
+
+it('prefers an offer that charges after the page is delivered', function (): void {
+    $extra = ['name' => 'USDC', 'version' => '2'];
+    $upfront = signerOffer(['amount' => '1', 'extra' => [...$extra, 'paymentFlow' => 'upfront']]);
+    $secondUpfront = signerOffer(['amount' => '2', 'extra' => [...$extra, 'paymentFlow' => 'upfront']]);
+    $authorization = signerOffer(['amount' => '3', 'extra' => [...$extra, 'paymentFlow' => 'authorization']]);
+    $tooExpensive = signerOffer(['amount' => '1000001']);
+
+    $paid = static fn (array ...$offers): string => challengeSigner()
+        ->answer(new Request('GET', 'https://a.test/p'), signerChallenge(array_values($offers)))
+        ->challenge->amount;
+
+    expect($paid($upfront, $authorization))->toBe('3')
+        ->and($paid($upfront, signerOffer()))->toBe('10000')
+        ->and($paid($upfront, $secondUpfront, $tooExpensive))->toBe('1');
+});
+
 it('does not sign for an unknown token with the name of USDC', function (): void {
     // The USDC domain gives a signature that this token refuses.
     $token = signerOffer(['asset' => '0x' . str_repeat('a', 40), 'extra' => []]);
