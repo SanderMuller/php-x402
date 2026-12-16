@@ -5,6 +5,20 @@ All notable changes to `php-x402` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.9.3 - 2026-12-16
+
+<!-- verified-sha: c357e2afc93f26054725c09858ff4ba3ece3a275 -->
+
+## Changed
+
+- An `upfront` offer, which charges before delivery, is now paid only when no other offer fits.
+
+## Fixed
+
+- Fixed `PayingClient` and `ChallengeSigner` paying for an unknown payment flow, such as `escrow`.
+
+**Full changelog:** https://github.com/SanderMuller/php-x402/compare/0.9.2...0.9.3
+
 ## 0.9.2 - 2026-12-16
 
 <!-- verified-sha: 962004bed130585b48e830626a7fa08dce67cc85 -->
