@@ -132,16 +132,16 @@ it('returns 402 when facilitator settle fails', function (): void {
     expect($response->getStatusCode())->toBe(402);
 });
 
-it('returns 202 Accepted with tracker body when settle returns pending', function (): void {
+it('returns 202 Accepted with the tracker in the receipt when settle returns pending', function (): void {
     $facilitator = new PendingFacilitator(tracker: 'tracker-async-7');
     $response = buildEnforcer($facilitator)->process(buildSignedRequest('X-PAYMENT'), new OkHandler());
 
     expect($response->getStatusCode())->toBe(202);
 
     $body = (string) $response->getBody();
-    /** @var array{status: string, tracker: string} $decoded */
+    /** @var array{status: string} $decoded */
     $decoded = json_decode($body, true, flags: JSON_THROW_ON_ERROR);
-    expect($decoded)->toBe(['status' => 'pending', 'tracker' => 'tracker-async-7']);
+    expect($decoded)->toBe(['status' => 'pending']);
 
     $headerValue = $response->getHeaderLine('X-PAYMENT-RESPONSE');
     expect($headerValue)->not->toBe('');

@@ -1,5 +1,23 @@
 # Upgrading
 
+## From 0.9.5 to 0.9.6
+
+Coming from 0.9.4 or older? Complete [From 0.9.4 to 0.9.5](#from-094-to-095) first.
+
+### Read `tracker` from the header of a pending 202
+
+When a settlement is pending, the body of the 202 has only `status` and, when known, `transaction`. The tracker is still in the `PAYMENT-RESPONSE` header (`X-PAYMENT-RESPONSE` on protocol v1).
+
+```php
+// 0.9.5
+$tracker = json_decode((string) $response->getBody(), true)['tracker'];
+```
+
+```php
+// 0.9.6
+$tracker = json_decode(base64_decode($response->getHeaderLine('PAYMENT-RESPONSE')), true)['tracker'];
+```
+
 ## From 0.9.4 to 0.9.5
 
 Coming from 0.9.3 or older? Complete [From 0.9.3 to 0.9.4](#from-093-to-094) first.

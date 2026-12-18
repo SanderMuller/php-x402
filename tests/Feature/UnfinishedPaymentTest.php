@@ -102,7 +102,7 @@ it('answers 202 with the transaction while the settlement is pending, without as
     $response = resendEnforcer(endpointScript([FacilitatorAnswer::SENT_TX, FacilitatorAnswer::SENT_TX]), new InMemoryPendingPaymentStore())->process(SignedRequest::get(), new CountedContent());
 
     expect($response->getStatusCode())->toBe(202)
-        ->and(json_decode((string) $response->getBody(), true))->toBe(['status' => 'pending', 'tracker' => '0xabc', 'transaction' => '0xabc'])
+        ->and(json_decode((string) $response->getBody(), true))->toBe(['status' => 'pending', 'transaction' => '0xabc'])
         ->and(json_decode((string) base64_decode($response->getHeaderLine('PAYMENT-RESPONSE'), true), true))->toBe([
             'success' => false,
             'transaction' => '0xabc',
@@ -335,8 +335,10 @@ it('keeps the tracker of the facilitator when the same payment is sent again', f
 
     $enforcer->process($request, new CountedContent());
 
-    expect(json_decode((string) $enforcer->process($request, new CountedContent())->getBody(), true))
-        ->toBe(['status' => 'pending', 'tracker' => 'job-1', 'transaction' => '0xabc']);
+    $response = $enforcer->process($request, new CountedContent());
+
+    expect(json_decode((string) $response->getBody(), true))->toBe(['status' => 'pending', 'transaction' => '0xabc'])
+        ->and(json_decode((string) base64_decode($response->getHeaderLine('PAYMENT-RESPONSE'), true), true))->toMatchArray(['tracker' => 'job-1', 'transaction' => '0xabc']);
 });
 
 it('does not let another payment or method take over an unfinished payment', function (): void {

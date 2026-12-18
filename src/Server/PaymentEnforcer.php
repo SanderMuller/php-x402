@@ -550,13 +550,14 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
      * signed the authorization but the on-chain transfer has not
      * confirmed, so delivering content now defeats x402.
      *
-     * The body advertises the tracker so the buyer can poll a
-     * host-defined endpoint (or be served via host-side long-polling
-     * — out of scope here). The PAYMENT-RESPONSE header carries the
-     * pending receipt shape (`success: false`, `tracker: <id>`) for
-     * clients that already parse it. Both name the transaction when it is
-     * known. The buyer can then check it on chain, and send the same
-     * payment again if the host wired a `pendingPayments` store.
+     * The PAYMENT-RESPONSE header carries the pending receipt
+     * (`success: false`, `tracker: <id>`), so the buyer can poll a
+     * host-defined endpoint with the tracker. The body holds only the
+     * pending state: check R8 of the x402 conformance probe counts a
+     * field such as `tracker` there as paid content. Both name the
+     * transaction when it is known. The buyer can then check it on
+     * chain, and send the same payment again if the host wired a
+     * `pendingPayments` store.
      *
      * **A lost 202.** `PaymentResponseCache` never caches this answer.
      * Without a transaction, or without a `pendingPayments` store, a buyer
@@ -577,7 +578,7 @@ final readonly class PaymentEnforcer implements MiddlewareInterface
             errorReason: $settle->errorReason,
         );
 
-        $body = ['status' => 'pending', 'tracker' => $settle->tracker ?? ''];
+        $body = ['status' => 'pending'];
 
         if ($settle->transaction !== '') {
             $body['transaction'] = $settle->transaction;
