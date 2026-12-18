@@ -5,6 +5,16 @@ All notable changes to `php-x402` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.9.6 - 2026-12-18
+
+<!-- verified-sha: 4e8681b391f8acc725a91cbbbc33626eddace764 -->
+
+## Breaking
+
+- The body of a pending 202 from `PaymentEnforcer` no longer has `tracker`. Read it from the `PAYMENT-RESPONSE` header. See [UPGRADING.md](https://github.com/SanderMuller/php-x402/blob/main/UPGRADING.md#from-095-to-096).
+
+**Full changelog:** https://github.com/SanderMuller/php-x402/compare/0.9.5...0.9.6
+
 ## 0.9.5 - 2026-12-16
 
 <!-- verified-sha: 8d7780c2015efff9bd4d13ff9b8ce9c3c71c47f6 -->
