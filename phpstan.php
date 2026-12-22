@@ -4,8 +4,8 @@ use SanderMuller\PhpstanPreset\Preset;
 
 return Preset::package()
     // simplito/elliptic-php and bn-php ship without PHPDoc types.
-    ->withParameters([
-        'stubFiles' => ['.phpstan/stubs/elliptic-php.stub.php'],
+    ->withStubFiles([
+        '.phpstan/stubs/elliptic-php.stub.php',
     ])
     ->withExcludePaths([
         '.phpstan/stubs/*',
